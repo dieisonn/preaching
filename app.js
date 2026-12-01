@@ -673,7 +673,7 @@ const bibleName = () => bibleData().pet || 'Ovelhinha';
 const bibleVisible = () => BIBLE.items.filter(it => bibleFilter === 'all' || it.mk === (bibleFilter === 'red' ? 'r' : 'b'));
 async function bibleSave(patch) { await saveSettings({ bible: { ...bibleData(), ...patch } }); }
 function bibleStatus() { // humor da ovelhinha: depende de quantos dias passaram desde a última leitura
-  const dates = [...new Set([...Object.values(bibleRead()), ...Object.values(mwbRead())])].sort(), t = today();
+  const dates = [...new Set([...Object.values(bibleRead()), ...Object.values(mwbRead())].filter(isYmd))].sort(), t = today();
   const last = dates.length ? dates[dates.length - 1] : null;
   const gap = last ? Math.max(0, Math.round((parseYmd(t) - parseYmd(last)) / 864e5)) : null;
   const set = new Set(dates), d = new Date(); if (!set.has(ymd(d))) d.setDate(d.getDate() - 1);
@@ -728,14 +728,14 @@ function mwbCard() {
   const cur = mwb.find(w => w.start <= t && t <= w.end) || mwb.find(w => w.start > t) || mwb[mwb.length - 1];
   const isNow = cur.start <= t && t <= cur.end;
   const row = w => `<div class="bi ${read[w.start] ? 'ok' : ''}"><input type="checkbox" data-act="mwb-toggle" data-s="${w.start}" ${read[w.start] ? 'checked' : ''} aria-label="Li ${esc(w.reading)}">
-    <div class="bt col"><b class="bc" style="flex:none">${esc(w.reading)}</b><small class="bd">${esc(w.label)}${read[w.start] ? ' · ✓ lida em ' + fmtDateShort(read[w.start]) : w.end < t ? ' · <span style="color:#d32f2f">atrasada</span>' : ''}</small></div></div>`;
+    <div class="bt col"><b class="bc" style="flex:none">${esc(w.reading)}</b><small class="bd">${esc(w.label)}${read[w.start] ? ' · ✓ lida' + lidaTxt(read[w.start]) : w.end < t ? ' · <span style="color:#d32f2f">atrasada</span>' : ''}</small></div></div>`;
   const done = mwb.filter(w => read[w.start]).length;
   return `<div class="card mwb"><h2>Leitura da semana<span class="sub">${isNow ? 'esta semana' : cur.start > t ? 'próxima semana' : 'última semana'}</span></h2>
     ${cur.image ? `<img class="mwbimg" src="${esc(cur.image)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}
     <div class="sub" style="margin-bottom:2px">Reunião Vida e Ministério · ${esc(cur.label)}</div>
-    <label class="ck"><input type="checkbox" data-act="mwb-toggle" data-s="${cur.start}" ${read[cur.start] ? 'checked' : ''}> <span><b>${esc(cur.reading || 'Leitura da semana')}</b>${read[cur.start] ? ` <span class="sub">· lida em ${fmtDateShort(read[cur.start])}</span>` : ''}</span></label>
+    <label class="ck"><input type="checkbox" data-act="mwb-toggle" data-s="${cur.start}" ${read[cur.start] ? 'checked' : ''}> <span><b>${esc(cur.reading || 'Leitura da semana')}</b>${read[cur.start] ? ` <span class="sub">· lida${lidaTxt(read[cur.start])}</span>` : ''}</span></label>
     <div style="display:flex;gap:4px;flex-wrap:wrap">${cur.readingUrl ? `<a class="btn flat" href="${esc(cur.readingUrl)}" target="_blank" rel="noopener">Abrir leitura</a>` : ''}${cur.url ? `<a class="btn flat" href="${esc(cur.url)}" target="_blank" rel="noopener">Apostila</a>` : ''}</div>
-    <details class="mwbl" data-mw ${mwbOpen ? 'open' : ''}><summary>Todas as semanas · ${done} de ${mwb.length} lidas</summary>${mwb.map(row).join('')}</details></div>`;
+    <details class="mwbl" data-mw ${mwbOpen ? 'open' : ''}><summary>Todas as semanas · ${done} de ${mwb.length} lidas</summary>${mwb.some(w => w.end < t && !read[w.start]) ? '<button class="btn flat" data-act="mwb-catchup">Marcar semanas anteriores como lidas</button>' : ''}${mwb.map(row).join('')}</details></div>`;
 }
 function viewBible() {
   const st = bibleStatus(), read = bibleRead(), plan = bibleData().plan || {}, t = today();
@@ -766,19 +766,37 @@ function viewBible() {
         <div class="sub" style="display:flex;justify-content:space-between"><span>${pct}%</span><span>${vis.length - done} faltam</span></div>
         <div class="chips">${chip('all', 'Toda a Bíblia')}${chip('red', '<span class="mk r">♦</span> Histórica')}${chip('blue', '<span class="mk b">●</span> Congregação')}</div>
         ${bibleFilter === 'red' ? '<div class="sub">Visão histórica geral dos tratos de Deus com os israelitas.</div>' : bibleFilter === 'blue' ? '<div class="sub">Visão cronológica do desenvolvimento da congregação cristã.</div>' : '<div class="sub">Leia os livros pela ordem ou escolha os marcadores ♦ e ●.</div>'}</div>
-      <div class="card"><h2>Próxima leitura</h2>${next ? `<div class="row"><span><b>${esc(next.book)} ${esc(next.ch)}</b></span><button class="btn flat" data-act="bible-today" data-i="${next.i}">Li hoje</button></div>` : '<div class="sub">Você concluiu toda a programação! 🎉</div>'}
+      <div class="card"><h2>Próxima leitura<button class="btn flat" data-act="bible-catchup" style="padding:4px 8px;font-size:12px">Já li até…</button></h2>${next ? `<div class="row"><span><b>${esc(next.book)} ${esc(next.ch)}</b></span><button class="btn flat" data-act="bible-today" data-i="${next.i}">Li hoje</button></div>` : '<div class="sub">Você concluiu toda a programação! 🎉</div>'}
+        ${!Object.keys(read).length ? '<div class="sub">Já lê a Bíblia há mais tempo? Toque em “Já li até…” para marcar tudo até onde você parou.</div>' : ''}
         ${planned.length ? `<div class="sub">Previstas até hoje e ainda não lidas: <b>${planned.length}</b> (${esc(planned.slice(0, 3).map(x => x.book + ' ' + x.ch).join(', '))}${planned.length > 3 ? '…' : ''})</div>` : ''}</div>
       ${groups}`,
   });
 }
-const fmtDateShort = s => { const d = parseYmd(s); return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}`; };
+const isYmd = v => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
+const fmtDateShort = s => { if (!isYmd(s)) return ''; const d = parseYmd(s); return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}`; };
+const lidaTxt = v => (isYmd(v) ? ' em ' + fmtDateShort(v) : '');
+async function bibleCatchupDialog() {
+  const vis = bibleVisible(), read = bibleRead(), prev = Object.keys(read).filter(k => read[k] === 'prev').length;
+  if (!vis.length) return;
+  await dialog({ title: 'Já li até…', ok: 'Marcar',
+    html: '<p class="sub">Escolha a última leitura que você já fez. Tudo até ela será marcado como lido (sem data, sem contar como dia de leitura da ovelhinha).</p>',
+    fields: [{ name: 'upto', label: 'Última leitura concluída', type: 'select', value: String(vis[0].i), options: vis.map(it => [String(it.i), `${it.book} ${it.ch}`]) }],
+    extra: prev ? [{ label: `Desmarcar as ${prev} sem data`, run: async () => {
+      if (!(await confirmDlg('Desmarcar leituras?', `${prev} leituras marcadas sem data voltarão a "não lidas".`, 'Desmarcar'))) return false;
+      const r = { ...read }; Object.keys(r).forEach(k => { if (r[k] === 'prev') delete r[k]; }); await bibleSave({ read: r }); render(); } }] : [],
+    onSubmit: async v => {
+      const last = +v.upto, r = { ...read }; let n = 0;
+      vis.forEach(it => { if (it.i <= last && !r[it.i]) { r[it.i] = 'prev'; n++; } });
+      await bibleSave({ read: r }); render(); toast(n ? `${n} leituras marcadas como lidas` : 'Nada novo para marcar');
+    } });
+}
 async function bibleEditDialog(i) {
   const it = BIBLE.items[i], read = bibleRead(), plan = bibleData().plan || {};
   await dialog({ title: `${it.book} ${it.ch}`, ok: 'Salvar', html: '<p class="sub">Deixe a data de leitura em branco se ainda não leu.</p>',
-    fields: [{ name: 'read', label: 'Data em que leu', type: 'date', value: read[i] || '' }, { name: 'plan', label: 'Data em que pretende ler', type: 'date', value: plan[i] || '' }],
+    fields: [{ name: 'read', label: 'Data em que leu', type: 'date', value: isYmd(read[i]) ? read[i] : '' }, { name: 'plan', label: 'Data em que pretende ler', type: 'date', value: plan[i] || '' }],
     onSubmit: async v => {
       const r = { ...read }, p = { ...plan };
-      if (v.read) r[i] = v.read; else delete r[i];
+      if (v.read) r[i] = v.read; else if (read[i] !== 'prev') delete r[i]; // 'prev' = lida antes de usar o app (desmarque pela caixinha)
       if (v.plan) p[i] = v.plan; else delete p[i];
       await bibleSave({ read: r, plan: p }); render();
     } });
@@ -1220,6 +1238,12 @@ const actions = {
     await bibleSave({ mwb: r }); render();
   }),
   'bible-today': el => guard(async () => { await bibleSave({ read: { ...bibleRead(), [+el.dataset.i]: today() } }); render(); toast('Leitura registrada!'); }),
+  'bible-catchup': () => bibleCatchupDialog(),
+  'mwb-catchup': () => guard(async () => {
+    const t = today(), old = (mwb || []).filter(w => w.end < t && !mwbRead()[w.start]); if (!old.length) return toast('Nenhuma semana anterior pendente');
+    if (!(await confirmDlg('Marcar semanas anteriores?', `${old.length} semana(s) já terminadas serão marcadas como lidas.`, 'Marcar'))) return;
+    const r = { ...mwbRead() }; old.forEach(w => { r[w.start] = 'prev'; }); await bibleSave({ mwb: r }); render();
+  }),
   'bible-edit': el => bibleEditDialog(+el.dataset.i),
   'bible-pet': async () => {
     await dialog({ title: 'Nome da ovelhinha', fields: [{ name: 'n', label: 'Nome', value: bibleData().pet || '', required: true }],
