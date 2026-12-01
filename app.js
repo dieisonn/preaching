@@ -612,7 +612,8 @@ function calendar(mk) {
   };
   let rows = '';
   for (let i = 0; i < cells.length; i += 7) rows += `<tr>${cells.slice(i, i + 7).map(cell).join('')}</tr>`;
-  return `<table class="cal"><caption>${monthLabel(mk)}</caption><tr>${names.map(d => `<th>${d}</th>`).join('')}</tr>${rows}</table>`;
+  const prog = monthPlanned(mk), real = monthStats(mk).total;
+  return `<table class="cal"><caption>${monthLabel(mk)}<span class="capsum">programadas ${fmtDur(prog)} × realizadas ${fmtDur(real)}</span></caption><tr>${names.map(d => `<th>${d}</th>`).join('')}</tr>${rows}</table>`;
 }
 function agendaTotal(fromKey, toKey) {
   const done = dayMinutes(), plan = Object.fromEntries(S.plan.map(p => [p.date, p]));
