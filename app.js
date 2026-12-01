@@ -977,8 +977,8 @@ function render() {
 }
 
 // ---------- ações ----------
-function timeDialog(entry) {
-  const e = entry || { date: today(), minutes: 60, ldc: false, note: '' };
+function timeDialog(entry, defaults) {
+  const e = entry || { date: today(), minutes: 60, ldc: false, note: '', ...defaults };
   return dialog({
     title: entry ? 'Editar tempo' : 'Adicionar tempo', ok: 'Definir',
     fields: [{ name: 'date', label: 'Data', type: 'date', value: e.date, required: true },
@@ -1098,6 +1098,9 @@ async function planDialog(date) {
       sel.onchange = unit.onchange = sync; sync();
     },
     extra: [
+      { label: cur ? `Lançar ${fmtDur(cur.minutes)}` : 'Lançar horas', run: async () => {
+        const r = await timeDialog(null, { date, minutes: cur ? Number(cur.minutes) : 60, note: cur?.note || '' });
+        return r ? undefined : false; } },
       ...(cur ? [{ label: 'Limpar planejado', run: async () => { await remove('plan', cur.id); render(); } }] : []),
       ...(series.length > 1 ? [{ label: `Limpar repetição (${series.length} dias)`, run: async () => {
         if (!(await confirmDlg('Limpar repetição?', `Apaga o planejado deste dia em diante (${series.length} dias).`, 'Limpar'))) return false;
