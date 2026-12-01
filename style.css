@@ -215,3 +215,9 @@ nav.tabs a { font-size:10.5px; padding-left:0; padding-right:0; white-space:nowr
 html[data-theme=dark] .bgrp summary { color:#222; }
 
 .cal caption .capsum { display:block; font-size:13px; color:var(--mut); margin-top:2px; text-transform:none; }
+
+.mwbimg { width:100%; height:auto; border-radius:8px; display:block; margin:2px 0 8px; background:#eee; }
+.mwbl { margin-top:6px; } .mwbl summary { cursor:pointer; color:var(--pink-d); padding:8px 0; font-size:14px; }
+.mwb a.btn.flat { text-decoration:none; }
+.bi .bt.col { flex-direction:column; align-items:flex-start; justify-content:center; padding:6px 0; cursor:default; }
+.bi .bt.col .bd { font-size:13px; }

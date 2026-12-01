@@ -673,7 +673,7 @@ const bibleName = () => bibleData().pet || 'Ovelhinha';
 const bibleVisible = () => BIBLE.items.filter(it => bibleFilter === 'all' || it.mk === (bibleFilter === 'red' ? 'r' : 'b'));
 async function bibleSave(patch) { await saveSettings({ bible: { ...bibleData(), ...patch } }); }
 function bibleStatus() { // humor da ovelhinha: depende de quantos dias passaram desde a última leitura
-  const dates = [...new Set(Object.values(bibleRead()))].sort(), t = today();
+  const dates = [...new Set([...Object.values(bibleRead()), ...Object.values(mwbRead())])].sort(), t = today();
   const last = dates.length ? dates[dates.length - 1] : null;
   const gap = last ? Math.max(0, Math.round((parseYmd(t) - parseYmd(last)) / 864e5)) : null;
   const set = new Set(dates), d = new Date(); if (!set.has(ymd(d))) d.setDate(d.getDate() - 1);
@@ -713,9 +713,34 @@ function bibleMsg(st) {
   if (st.gap === 2) return `${n} está triste… faz 2 dias que você não lê.`;
   return `${n} está chorando… faz ${st.gap} dias sem leitura. Leia hoje para consolá-la!`;
 }
+// leitura semanal da reunião Vida e Ministério (mwb.json é atualizado pelo GitHub Actions a partir do jw.org)
+let mwb = null, mwbLoading = false, mwbOpen = false;
+const mwbRead = () => bibleData().mwb || {};
+function loadMwb() {
+  if (mwb || mwbLoading) return; mwbLoading = true;
+  fetch('mwb.json', { cache: 'no-cache' }).then(r => (r.ok ? r.json() : null)).then(j => { mwb = (j && j.weeks) || []; }).catch(() => { mwb = []; })
+    .finally(() => { mwbLoading = false; if (route().name === 'bible' && !document.querySelector('dialog[open]')) render(); });
+}
+function mwbCard() {
+  if (mwb === null) return '<div class="card"><h2>Leitura da semana</h2><div class="sub">Carregando…</div></div>';
+  if (!mwb.length) return '<div class="card"><h2>Leitura da semana</h2><div class="sub">Não foi possível carregar a programação da reunião. Tente de novo com internet.</div></div>';
+  const t = today(), read = mwbRead();
+  const cur = mwb.find(w => w.start <= t && t <= w.end) || mwb.find(w => w.start > t) || mwb[mwb.length - 1];
+  const isNow = cur.start <= t && t <= cur.end;
+  const row = w => `<div class="bi ${read[w.start] ? 'ok' : ''}"><input type="checkbox" data-act="mwb-toggle" data-s="${w.start}" ${read[w.start] ? 'checked' : ''} aria-label="Li ${esc(w.reading)}">
+    <div class="bt col"><b class="bc" style="flex:none">${esc(w.reading)}</b><small class="bd">${esc(w.label)}${read[w.start] ? ' · ✓ lida em ' + fmtDateShort(read[w.start]) : w.end < t ? ' · <span style="color:#d32f2f">atrasada</span>' : ''}</small></div></div>`;
+  const done = mwb.filter(w => read[w.start]).length;
+  return `<div class="card mwb"><h2>Leitura da semana<span class="sub">${isNow ? 'esta semana' : cur.start > t ? 'próxima semana' : 'última semana'}</span></h2>
+    ${cur.image ? `<img class="mwbimg" src="${esc(cur.image)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}
+    <div class="sub" style="margin-bottom:2px">Reunião Vida e Ministério · ${esc(cur.label)}</div>
+    <label class="ck"><input type="checkbox" data-act="mwb-toggle" data-s="${cur.start}" ${read[cur.start] ? 'checked' : ''}> <span><b>${esc(cur.reading || 'Leitura da semana')}</b>${read[cur.start] ? ` <span class="sub">· lida em ${fmtDateShort(read[cur.start])}</span>` : ''}</span></label>
+    <div style="display:flex;gap:4px;flex-wrap:wrap">${cur.readingUrl ? `<a class="btn flat" href="${esc(cur.readingUrl)}" target="_blank" rel="noopener">Abrir leitura</a>` : ''}${cur.url ? `<a class="btn flat" href="${esc(cur.url)}" target="_blank" rel="noopener">Apostila</a>` : ''}</div>
+    <details class="mwbl" data-mw ${mwbOpen ? 'open' : ''}><summary>Todas as semanas · ${done} de ${mwb.length} lidas</summary>${mwb.map(row).join('')}</details></div>`;
+}
 function viewBible() {
   const st = bibleStatus(), read = bibleRead(), plan = bibleData().plan || {}, t = today();
   const vis = bibleVisible(), done = vis.filter(it => read[it.i]).length, pct = vis.length ? Math.round(done / vis.length * 100) : 0;
+  loadMwb();
   const next = vis.find(it => !read[it.i]);
   const planned = vis.filter(it => !read[it.i] && plan[it.i] && plan[it.i] <= t);
   if (!bibleOpenInit) { bibleOpenInit = true; if (next) bibleOpen.add(next.g); }
@@ -735,6 +760,7 @@ function viewBible() {
     body: `<div class="card pet"><div class="sheep ${st.mood}" data-act="bible-pet">${sheepSvg(st.mood)}</div>
       <div class="petmsg">${bibleMsg(st)}</div>
       <div class="sub" style="text-align:center">Dias lendo: ${st.total} · Sequência: ${st.streak}</div></div>
+      ${mwbCard()}
       <div class="card"><h2>Progresso<span class="sub">${done} de ${vis.length} leituras</span></h2>
         <div class="pbar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pct}%"></i></div>
         <div class="sub" style="display:flex;justify-content:space-between"><span>${pct}%</span><span>${vis.length - done} faltam</span></div>
@@ -764,7 +790,7 @@ function viewHelp() {
     <b>Relatório</b> — totais do mês e do ano de serviço (setembro–agosto). No menu ⋮ há o gráfico comparando os anos.<br><br>
     <b>Interessados</b> — pessoas, endereços e visitas. Agrupados por bairro.<br><br>
     <b>Território</b> — cartões de território e quando foram trabalhados pela última vez.<br><br>
-    <b>Bíblia</b> — acompanhe a leitura pela programação “Leitura da Bíblia” (marcadores ♦ e ●). Sua ovelhinha fica feliz quando você lê e triste (até chora) quando passam dias sem leitura.<br><br>
+    <b>Bíblia</b> — acompanhe a leitura pela programação “Leitura da Bíblia” (marcadores ♦ e ●). Também traz a leitura semanal da reunião Vida e Ministério (com a capa da apostila), que você marca separadamente. Sua ovelhinha fica feliz quando você lê e triste (até chora) quando passam dias sem leitura.<br><br>
     <b>Agenda</b> — planeje horas por dia no calendário (com repetição diária, semanal, mensal ou personalizada) e veja no resumo quanto foi programado, feito e quanto falta no ano.<br><br>
     <b>Instalar no iPhone</b> — abra no Safari, toque em Compartilhar e escolha “Adicionar à Tela de Início”. Faça o login de novo dentro do app instalado.</div></div>` });
 }
@@ -1189,6 +1215,10 @@ const actions = {
     const i = +el.dataset.i, r = { ...bibleRead() }; if (el.checked) r[i] = r[i] || today(); else delete r[i];
     await bibleSave({ read: r }); render();
   }),
+  'mwb-toggle': el => guard(async () => {
+    const r = { ...mwbRead() }; if (el.checked) r[el.dataset.s] = r[el.dataset.s] || today(); else delete r[el.dataset.s];
+    await bibleSave({ mwb: r }); render();
+  }),
   'bible-today': el => guard(async () => { await bibleSave({ read: { ...bibleRead(), [+el.dataset.i]: today() } }); render(); toast('Leitura registrada!'); }),
   'bible-edit': el => bibleEditDialog(+el.dataset.i),
   'bible-pet': async () => {
@@ -1218,7 +1248,7 @@ const actions = {
   lmode: el => { loginMode = el.dataset.v; render(); },
 };
 
-document.addEventListener('toggle', e => { const d = e.target; if (d.matches && d.matches('details[data-g]')) { const g = +d.dataset.g; d.open ? bibleOpen.add(g) : bibleOpen.delete(g); } }, true);
+document.addEventListener('toggle', e => { const d = e.target; if (!d.matches) return; if (d.matches('details[data-g]')) { const g = +d.dataset.g; d.open ? bibleOpen.add(g) : bibleOpen.delete(g); } else if (d.matches('details[data-mw]')) mwbOpen = d.open; }, true);
 document.addEventListener('click', e => {
   const g = e.target.closest('[data-go]'); if (g) { drawerOpen = false; go(g.dataset.go); return; }
   if (e.target.closest('a[href^="http"], a[href^="tel:"]')) return;
