@@ -326,7 +326,7 @@ let tickInterval;
 
 // ---------- layout ----------
 let drawerOpen = false, menuOpen = null;
-const TABS = [['home', 'Início', ICON.home], ['report', 'Relatório', ICON.chart], ['people', 'Interessados', ICON.people], ['territory', 'Território', ICON.map], ['agenda', 'Agenda', ICON.cal]];
+const TABS = [['home', 'Início', ICON.home], ['report', 'Relatório', ICON.chart], ['people', 'Interessados', ICON.people], ['territory', 'Território', ICON.map], ['agenda', 'Agenda', ICON.cal], ['bible', 'Bíblia', ICON.book]];
 const route = () => { const h = location.hash.replace(/^#\/?/, '') || 'home'; const [name, ...rest] = h.split('/'); return { name, arg: rest.join('/') }; };
 const go = h => { location.hash = '#/' + h; };
 
@@ -651,12 +651,119 @@ function agendaYearCard(sy) {
     </div>`;
 }
 
+// ---------- leitura da Bíblia ----------
+// programação do PDF "sbr-T": cada grupo de capítulos é uma leitura (id = posição na lista, que nunca muda)
+const BIBLE = (() => {
+  const items = [], groups = [];
+  (window.BIBLE_GROUPS || []).forEach(([name, color, books], gi) => {
+    const g = { name, color, items: [] }; groups.push(g);
+    books.forEach(([book, chunks]) => chunks.split(',').forEach(c => {
+      const mk = /[rb]$/.test(c) ? c.slice(-1) : '', ch = c.replace(/[rb]$/, '');
+      const it = { i: items.length, g: gi, book, ch: ch === '*' ? 'livro completo' : ch, mk };
+      items.push(it); g.items.push(it);
+    }));
+  });
+  return { items, groups };
+})();
+let bibleFilter = 'all', bibleOpen = new Set(), bibleOpenInit = false;
+const bibleData = () => S.settings.bible || {};
+const bibleRead = () => bibleData().read || {};
+const bibleName = () => bibleData().pet || 'Ovelhinha';
+const bibleVisible = () => BIBLE.items.filter(it => bibleFilter === 'all' || it.mk === (bibleFilter === 'red' ? 'r' : 'b'));
+async function bibleSave(patch) { await saveSettings({ bible: { ...bibleData(), ...patch } }); }
+function bibleStatus() { // humor da ovelhinha: depende de quantos dias passaram desde a última leitura
+  const dates = [...new Set(Object.values(bibleRead()))].sort(), t = today();
+  const last = dates.length ? dates[dates.length - 1] : null;
+  const gap = last ? Math.max(0, Math.round((parseYmd(t) - parseYmd(last)) / 864e5)) : null;
+  const set = new Set(dates), d = new Date(); if (!set.has(ymd(d))) d.setDate(d.getDate() - 1);
+  let streak = 0; while (set.has(ymd(d))) { streak++; d.setDate(d.getDate() - 1); }
+  const mood = gap === 0 ? 'happy' : gap === 2 ? 'sad' : gap >= 3 ? 'cry' : 'ok';
+  return { gap, streak, mood, total: dates.length };
+}
+function sheepSvg(mood) {
+  const wool = [[100, 100, 46], [62, 96, 28], [138, 96, 28], [76, 66, 26], [124, 66, 26], [100, 56, 24], [66, 122, 24], [134, 122, 24], [100, 128, 26]].map(([x, y, r]) => `<circle cx="${x}" cy="${y}" r="${r}"/>`).join('');
+  const ear = mood === 'happy' ? -18 : mood === 'ok' ? 8 : 38;
+  const sadEyes = mood === 'sad' || mood === 'cry';
+  const eyes = mood === 'happy'
+    ? '<path d="M84 102q6-9 12 0M104 102q6-9 12 0" stroke="#fff" stroke-width="3.5" fill="none" stroke-linecap="round"/>'
+    : `<circle cx="90" cy="100" r="6.5" fill="#fff"/><circle cx="110" cy="100" r="6.5" fill="#fff"/><circle cx="${sadEyes ? 90 : 90.5}" cy="${sadEyes ? 102 : 100.5}" r="3.3" fill="#222"/><circle cx="${sadEyes ? 110 : 110.5}" cy="${sadEyes ? 102 : 100.5}" r="3.3" fill="#222"/>`
+      + (sadEyes ? '<path d="M82 93l14-6M118 93l-14-6" stroke="#f1e6ea" stroke-width="2.6" stroke-linecap="round"/>' : '');
+  const mouth = mood === 'happy' ? '<path d="M90 114q10 17 20 0z" fill="#ff8fb0" stroke="#ff8fb0" stroke-width="2" stroke-linejoin="round"/>'
+    : mood === 'ok' ? '<path d="M93 120q7 4 14 0" stroke="#f6c6d8" stroke-width="3" fill="none" stroke-linecap="round"/>'
+    : mood === 'sad' ? '<path d="M92 125q8-9 16 0" stroke="#f6c6d8" stroke-width="3" fill="none" stroke-linecap="round"/>'
+    : '<path d="M91 127q9-14 18 0z" fill="#f6c6d8" stroke="#f6c6d8" stroke-width="2" stroke-linejoin="round"/>';
+  const cheeks = mood === 'happy' ? '<circle cx="80" cy="113" r="5.5" fill="#ff9fbf" opacity=".65"/><circle cx="120" cy="113" r="5.5" fill="#ff9fbf" opacity=".65"/>' : '';
+  const tears = mood === 'cry' ? '<g fill="#6ec1ff"><path class="tear t1" d="M88 108q-5 9 0 12q5-3 0-12z"/><path class="tear t2" d="M112 108q-5 9 0 12q5-3 0-12z"/><path class="tear t3" d="M84 108q-4 8 0 10q4-2 0-10z"/><path class="tear t4" d="M116 108q-4 8 0 10q4-2 0-10z"/></g>' : '';
+  const hearts = mood === 'happy' ? '<g fill="#ff6b9a" font-size="16"><text class="heart h1" x="38" y="60">♥</text><text class="heart h2" x="150" y="52">♥</text><text class="heart h3" x="96" y="30">♥</text></g>' : '';
+  return `<svg viewBox="0 0 200 172" role="img" aria-label="${esc(bibleName())}: ${mood === 'happy' ? 'feliz' : mood === 'ok' ? 'esperando' : mood === 'sad' ? 'triste' : 'chorando'}">
+    <ellipse cx="100" cy="164" rx="52" ry="5" fill="rgba(0,0,0,.12)"/>
+    <g fill="#4a3f45"><rect x="62" y="136" width="10" height="26" rx="4"/><rect x="128" y="136" width="10" height="26" rx="4"/><rect x="84" y="140" width="10" height="22" rx="4"/><rect x="106" y="140" width="10" height="22" rx="4"/></g>
+    <g fill="#fff" stroke="#e6dfe3" stroke-width="1.5">${wool}</g>
+    <g fill="#4a3f45"><ellipse cx="70" cy="94" rx="15" ry="7.5" transform="rotate(${ear} 78 94)"/><ellipse cx="130" cy="94" rx="15" ry="7.5" transform="rotate(${-ear} 122 94)"/>
+    <ellipse cx="100" cy="106" rx="27" ry="31"/></g>
+    <g fill="#fff" stroke="#e6dfe3" stroke-width="1.5"><circle cx="90" cy="76" r="12"/><circle cx="110" cy="76" r="12"/><circle cx="100" cy="70" r="12"/></g>
+    ${eyes}${cheeks}${mouth}${tears}${hearts}</svg>`;
+}
+function bibleMsg(st) {
+  const n = esc(bibleName());
+  if (st.gap === null) return `${n} está esperando você começar a ler. Marque a primeira leitura!`;
+  if (st.gap === 0) return `${n} está feliz! Você leu hoje${st.streak > 1 ? ` — ${st.streak} dias seguidos` : ''}. 💕`;
+  if (st.gap === 1) return `${n} está esperando a leitura de hoje${st.streak > 1 ? ` (sequência de ${st.streak} dias)` : ''}.`;
+  if (st.gap === 2) return `${n} está triste… faz 2 dias que você não lê.`;
+  return `${n} está chorando… faz ${st.gap} dias sem leitura. Leia hoje para consolá-la!`;
+}
+function viewBible() {
+  const st = bibleStatus(), read = bibleRead(), plan = bibleData().plan || {}, t = today();
+  const vis = bibleVisible(), done = vis.filter(it => read[it.i]).length, pct = vis.length ? Math.round(done / vis.length * 100) : 0;
+  const next = vis.find(it => !read[it.i]);
+  const planned = vis.filter(it => !read[it.i] && plan[it.i] && plan[it.i] <= t);
+  if (!bibleOpenInit) { bibleOpenInit = true; if (next) bibleOpen.add(next.g); }
+  const marker = m => m === 'r' ? '<span class="mk r" title="Visão histórica">♦</span>' : m === 'b' ? '<span class="mk b" title="Congregação cristã">●</span>' : '<span class="mk"></span>';
+  const chip = (v, l) => `<button class="chip ${bibleFilter === v ? 'on' : ''}" data-act="bible-filter" data-v="${v}">${l}</button>`;
+  const groups = BIBLE.groups.map((g, gi) => {
+    const its = g.items.filter(it => vis.includes(it)); if (!its.length) return '';
+    const gd = its.filter(it => read[it.i]).length; let lastBook = '';
+    const rows = its.map(it => { const showBook = it.book !== lastBook; lastBook = it.book;
+      return `<div class="bi ${read[it.i] ? 'ok' : ''}"><input type="checkbox" data-act="bible-toggle" data-i="${it.i}" ${read[it.i] ? 'checked' : ''} aria-label="Marcar ${esc(it.book)} ${esc(it.ch)}">
+        <div class="bt" data-act="bible-edit" data-i="${it.i}"><span class="bk">${showBook ? esc(it.book) : ''}</span>${marker(it.mk)}<span class="bc">${esc(it.ch)}</span>
+        <span class="bd">${read[it.i] ? '✓ ' + fmtDateShort(read[it.i]) : plan[it.i] ? '🗓 ' + fmtDateShort(plan[it.i]) : ''}</span></div></div>`; }).join('');
+    return `<details class="bgrp" data-g="${gi}" ${bibleOpen.has(gi) ? 'open' : ''} style="--gc:${g.color}"><summary><span>${esc(g.name)}</span><span class="sub">${gd}/${its.length}</span></summary>${rows}</details>`;
+  }).join('');
+  return shell({
+    title: 'Leitura da Bíblia',
+    body: `<div class="card pet"><div class="sheep ${st.mood}" data-act="bible-pet">${sheepSvg(st.mood)}</div>
+      <div class="petmsg">${bibleMsg(st)}</div>
+      <div class="sub" style="text-align:center">Dias lendo: ${st.total} · Sequência: ${st.streak}</div></div>
+      <div class="card"><h2>Progresso<span class="sub">${done} de ${vis.length} leituras</span></h2>
+        <div class="pbar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pct}%"></i></div>
+        <div class="sub" style="display:flex;justify-content:space-between"><span>${pct}%</span><span>${vis.length - done} faltam</span></div>
+        <div class="chips">${chip('all', 'Toda a Bíblia')}${chip('red', '<span class="mk r">♦</span> Histórica')}${chip('blue', '<span class="mk b">●</span> Congregação')}</div>
+        ${bibleFilter === 'red' ? '<div class="sub">Visão histórica geral dos tratos de Deus com os israelitas.</div>' : bibleFilter === 'blue' ? '<div class="sub">Visão cronológica do desenvolvimento da congregação cristã.</div>' : '<div class="sub">Leia os livros pela ordem ou escolha os marcadores ♦ e ●.</div>'}</div>
+      <div class="card"><h2>Próxima leitura</h2>${next ? `<div class="row"><span><b>${esc(next.book)} ${esc(next.ch)}</b></span><button class="btn flat" data-act="bible-today" data-i="${next.i}">Li hoje</button></div>` : '<div class="sub">Você concluiu toda a programação! 🎉</div>'}
+        ${planned.length ? `<div class="sub">Previstas até hoje e ainda não lidas: <b>${planned.length}</b> (${esc(planned.slice(0, 3).map(x => x.book + ' ' + x.ch).join(', '))}${planned.length > 3 ? '…' : ''})</div>` : ''}</div>
+      ${groups}`,
+  });
+}
+const fmtDateShort = s => { const d = parseYmd(s); return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}`; };
+async function bibleEditDialog(i) {
+  const it = BIBLE.items[i], read = bibleRead(), plan = bibleData().plan || {};
+  await dialog({ title: `${it.book} ${it.ch}`, ok: 'Salvar', html: '<p class="sub">Deixe a data de leitura em branco se ainda não leu.</p>',
+    fields: [{ name: 'read', label: 'Data em que leu', type: 'date', value: read[i] || '' }, { name: 'plan', label: 'Data em que pretende ler', type: 'date', value: plan[i] || '' }],
+    onSubmit: async v => {
+      const r = { ...read }, p = { ...plan };
+      if (v.read) r[i] = v.read; else delete r[i];
+      if (v.plan) p[i] = v.plan; else delete p[i];
+      await bibleSave({ read: r, plan: p }); render();
+    } });
+}
+
 function viewHelp() {
   return shell({ left: 'back', title: 'Ajuda', body: `<div class="card"><h2>Como usar</h2><div class="sub" style="line-height:1.55">
     <b>Início</b> — cronômetro de serviço, estatísticas do mês e quanto falta para o alvo. Use + para lançar horas manualmente.<br><br>
     <b>Relatório</b> — totais do mês e do ano de serviço (setembro–agosto). No menu ⋮ há o gráfico comparando os anos.<br><br>
     <b>Interessados</b> — pessoas, endereços e visitas. Agrupados por bairro.<br><br>
     <b>Território</b> — cartões de território e quando foram trabalhados pela última vez.<br><br>
+    <b>Bíblia</b> — acompanhe a leitura pela programação “Leitura da Bíblia” (marcadores ♦ e ●). Sua ovelhinha fica feliz quando você lê e triste (até chora) quando passam dias sem leitura.<br><br>
     <b>Agenda</b> — planeje horas por dia no calendário (com repetição diária, semanal, mensal ou personalizada) e veja no resumo quanto foi programado, feito e quanto falta no ano.<br><br>
     <b>Instalar no iPhone</b> — abra no Safari, toque em Compartilhar e escolha “Adicionar à Tela de Início”. Faça o login de novo dentro do app instalado.</div></div>` });
 }
@@ -722,7 +829,7 @@ function render() {
   if (!CONFIGURED) { app.innerHTML = '<div class="login"><h1>Falta configurar</h1><p class="sub">Edite o arquivo <b>config.js</b> com a URL e a chave anon do seu projeto Supabase (veja o README).</p></div>'; return; }
   if (!S.token || !S.user) { app.innerHTML = viewLogin(loginMode); return; }
   const r = route();
-  const views = { map: viewMap, home: viewHome, report: viewReport, chart: viewChart, people: viewPeople, territory: viewTerritory, agenda: viewAgenda, help: viewHelp, backup: viewBackup, settings: viewSettings };
+  const views = { map: viewMap, home: viewHome, report: viewReport, chart: viewChart, people: viewPeople, territory: viewTerritory, agenda: viewAgenda, bible: viewBible, help: viewHelp, backup: viewBackup, settings: viewSettings };
   if (mapObj) { mapSession++; try { mapObj.remove(); } catch { /* já removido */ } mapObj = null; }
   const scroll = $('#main')?.scrollTop || 0;
   app.innerHTML = (r.name === 'person' ? viewPerson(r.arg) : (views[r.name] || viewHome)()) + (drawerOpen ? drawerHtml() : '') + (menuOpen === 'report' ? `<div class="scrim" style="background:transparent" data-act="close-menus"></div><div class="drop" style="position:absolute;top:56px">
@@ -1076,6 +1183,17 @@ const actions = {
   'pin-on': () => pinSetDialog(), 'pin-change': () => pinSetDialog(true),
   'pin-off': () => dialog({ title: 'Desativar PIN', ok: 'Desativar', fields: [{ name: 'p', label: 'PIN atual', type: 'password', inputmode: 'numeric' }],
     onSubmit: async v => { if (!(await checkPin(String(v.p)))) throw new Error('PIN incorreto'); localStorage.removeItem(PIN_KEY); render(); toast('PIN desativado'); } }),
+  'bible-filter': el => { bibleFilter = el.dataset.v; render(); },
+  'bible-toggle': el => guard(async () => {
+    const i = +el.dataset.i, r = { ...bibleRead() }; if (el.checked) r[i] = r[i] || today(); else delete r[i];
+    await bibleSave({ read: r }); render();
+  }),
+  'bible-today': el => guard(async () => { await bibleSave({ read: { ...bibleRead(), [+el.dataset.i]: today() } }); render(); toast('Leitura registrada!'); }),
+  'bible-edit': el => bibleEditDialog(+el.dataset.i),
+  'bible-pet': async () => {
+    await dialog({ title: 'Nome da ovelhinha', fields: [{ name: 'n', label: 'Nome', value: bibleData().pet || '', required: true }],
+      onSubmit: async v => { await bibleSave({ pet: String(v.n).trim().slice(0, 20) || 'Ovelhinha' }); render(); } });
+  },
   'agenda-toggle': async () => { await saveSettings({ agendaFromReport: !agendaFromReport() }); render(); },
   'agenda-prev': () => { agendaOffset--; render(); }, 'agenda-next': () => { agendaOffset++; render(); },
   'plan-day': el => planDialog(el.dataset.date),
@@ -1099,6 +1217,7 @@ const actions = {
   lmode: el => { loginMode = el.dataset.v; render(); },
 };
 
+document.addEventListener('toggle', e => { const d = e.target; if (d.matches && d.matches('details[data-g]')) { const g = +d.dataset.g; d.open ? bibleOpen.add(g) : bibleOpen.delete(g); } }, true);
 document.addEventListener('click', e => {
   const g = e.target.closest('[data-go]'); if (g) { drawerOpen = false; go(g.dataset.go); return; }
   if (e.target.closest('a[href^="http"], a[href^="tel:"]')) return;
