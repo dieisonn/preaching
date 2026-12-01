@@ -363,6 +363,7 @@ function viewHome() {
     ${showTimer ? `<div class="card"><h2>Cronômetro de serviço</h2><div class="timer">
       <button class="circ" data-act="timer-toggle" id="tbtn">${timer.running() ? ICON.pause : ICON.play}</button><span class="t" id="tclock">${fmtClock(timer.elapsed())}</span>
       <button class="circ" data-act="timer-stop">${ICON.stop}</button></div></div>` : ''}
+    ${(() => { const b = bibleStatus(); return `<div class="card minipet" data-act="go-bible"><div class="sheep sm ${b.mood}">${sheepSvg(b.mood, b.best)}</div><div><div style="font-weight:600">${esc(bibleName())}</div><div class="sub">${bibleMsg(b)}</div></div></div>`; })()}
     <div class="card"><h2>Lançamento rápido<span class="sub">hoje</span></h2><div class="chips" style="margin:0">${[15, 30, 60, 120].map(m => `<button class="chip" data-act="quick" data-m="${m}">+${m < 60 ? m + ' min' : m / 60 + ' h'}</button>`).join('')}</div></div>
     <div class="card"><h2>Estatísticas da pregação</h2><div style="display:flex;justify-content:space-between;align-items:center"><span class="sub">${monthLabel(mk)}</span><span class="big">${st.visits} visita${st.visits === 1 ? '' : 's'}</span></div>
       <div class="stats4"><div>${ICON.people}<b>${st.revisitas}</b><span class="sub">revisitas</span></div><div>${ICON.book}<b>${st.estudos}</b><span class="sub">estudos</span></div><div>${ICON.chart}<b>${st.videos}</b><span class="sub">vídeos</span></div><div>${ICON.user}<b>${nextVisits}</b><span class="sub">interessados</span></div></div></div>
@@ -572,10 +573,17 @@ async function initMap() {
 
 function viewTerritory() {
   const list = [...S.territory].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'pt', { numeric: true }));
+  const ago = t => (t.lastWorked ? Math.floor((Date.now() - parseYmd(t.lastWorked)) / 864e5) : null);
+  const rec = list.filter(t => ago(t) != null && ago(t) <= 30).length, mid = list.filter(t => ago(t) != null && ago(t) > 30 && ago(t) <= 90).length, old = list.length - rec - mid;
+  const blocks = list.reduce((a, t) => a + (t.blocks || []).length, 0), bdone = list.reduce((a, t) => a + (t.blocks || []).filter(b => b.done).length, 0);
+  const cover = list.length ? `<div class="card"><h2>Cobertura<span class="sub">${list.length} cartõ${list.length === 1 ? 'o' : 'es'}</span></h2>
+    <div class="covbar"><i class="ok" style="flex:${rec}"></i><i class="mid" style="flex:${mid}"></i><i class="warn" style="flex:${old}"></i></div>
+    <div class="sub" style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px"><span><i class="dot ok"></i>até 30 dias: <b>${rec}</b></span><span><i class="dot mid"></i>31–90 dias: <b>${mid}</b></span><span><i class="dot warn"></i>mais de 90 / nunca: <b>${old}</b></span></div>
+    ${blocks ? `<div class="sub" style="margin-top:6px">Quadras trabalhadas: <b>${bdone}</b> de <b>${blocks}</b> (${Math.round(bdone / blocks * 100)}%)</div>` : ''}</div>` : '';
   return shell({
-    title: 'Território', body: list.length ? `<div class="cardlist">${list.map(t => {
+    title: 'Território', body: list.length ? `${cover}<div class="cardlist">${list.map(t => {
       const days = t.lastWorked ? Math.floor((Date.now() - parseYmd(t.lastWorked)) / 864e5) : null;
-      return `<div class="card" data-act="edit-territory" data-id="${t.id}"><h2>${esc(t.name)}<span class="pill ${days == null || days > 180 ? 'warn' : ''}">${days == null ? 'nunca trabalhado' : days === 0 ? 'hoje' : `há ${days} dia${days === 1 ? '' : 's'}`}</span></h2>
+      return `<div class="card" data-act="edit-territory" data-id="${t.id}"><h2>${esc(t.name)}<span class="pill ${days == null || days > 90 ? 'warn' : days <= 30 ? 'ok' : 'mid'}">${days == null ? 'nunca trabalhado' : days === 0 ? 'hoje' : `há ${days} dia${days === 1 ? '' : 's'}`}</span></h2>
       ${t.assignee ? `<div class="sub">Responsável: ${esc(t.assignee)}</div>` : ''}
       ${t.assigned || t.returned ? `<div class="sub">${t.assigned ? `Início: ${esc(fmtDateLong(t.assigned))}` : ''}${t.assigned && t.returned ? ' · ' : ''}${t.returned ? `Fim: ${esc(fmtDateLong(t.returned))}` : ''}</div>` : ''}
       ${(t.blocks || []).length ? `<div class="sub" style="margin-top:6px">Quadras: ${t.blocks.filter(b => b.done).length}/${t.blocks.length} trabalhadas</div><div class="chips" style="margin:4px 0">${t.blocks.map((b, i) => `<button class="chip ${b.done ? 'on' : ''}" data-act="terr-block" data-id="${t.id}" data-i="${i}">${esc(b.n)}</button>`).join('')}</div>` : ''}
@@ -602,13 +610,14 @@ function calendar(mk) {
   for (let i = 0; i < lead; i++) { const d = new Date(y, m - 1, 1 - lead + i); cells.push({ d: d.getDate(), out: true }); }
   for (let d = 1; d <= n; d++) cells.push({ d, date: `${mk}-${pad(d)}` });
   while (cells.length % 7) cells.push({ d: cells.length - lead - n + 1, out: true });
-  const plan = Object.fromEntries(S.plan.map(p => [p.date, p])), done = dayMinutes();
+  const plan = Object.fromEntries(S.plan.map(p => [p.date, p])), done = dayMinutes(), vis = {};
+  S.person.forEach(p => { if (p.nextVisit) vis[p.nextVisit] = (vis[p.nextVisit] || 0) + 1; });
   const cell = c => {
     if (c.out) return `<td class="out">${c.d}</td>`;
     const d = done[c.date] || 0, p = plan[c.date] ? Number(plan[c.date].minutes) : 0;
     const showDone = agendaFromReport() && d > 0;
     const v = showDone ? d : p;
-    return `<td data-act="plan-day" data-date="${c.date}" class="${c.date === today() ? 'today' : ''}">${c.d}${v ? `<span class="h ${showDone ? 'done' : 'plan'}">${fmtDur(v)}</span>` : ''}</td>`;
+    return `<td data-act="plan-day" data-date="${c.date}" class="${c.date === today() ? 'today' : ''}">${c.d}${v ? `<span class="h ${showDone ? 'done' : 'plan'}">${fmtDur(v)}</span>` : ''}${vis[c.date] ? `<span class="vdots" title="${vis[c.date]} visita(s) marcada(s)">${'●'.repeat(Math.min(3, vis[c.date]))}</span>` : ''}</td>`;
   };
   let rows = '';
   for (let i = 0; i < cells.length; i += 7) rows += `<tr>${cells.slice(i, i + 7).map(cell).join('')}</tr>`;
@@ -630,10 +639,15 @@ function viewAgenda() {
       <div class="row"><span>Horas em ${MESES[+mk.slice(5) - 1]}:</span><span class="v">${fmtNum(hoursOf(agendaTotal(mk, mk)))}/${goalFor(mk)}h</span></div>
       <div class="row"><span>Horas no ano de serviço:</span><span class="v">${fmtNum(hoursOf(agendaTotal(yearStart, yearEnd)))}h</span></div>
       <label class="ck"><input type="checkbox" data-act="agenda-toggle" ${agendaFromReport() ? 'checked' : ''}> Atualizar do relatório atual</label>
-      <div class="sub">Em roxo: horas já feitas. Em azul claro: planejadas. Toque em um dia para planejar.</div></div>
+      <div class="sub">Em roxo: horas já feitas. Em azul claro: planejadas. Pontos rosa: visitas marcadas. Toque em um dia para planejar.</div></div>
       ${agendaYearCard(sy)}
       ${calendar(mk)}${calendar(addMonths(mk, 1))}`,
   });
+}
+// resumo do ano de serviço na agenda: meta, programadas, feitas e quanto falta
+function ringSvg(a, b) { // anel externo: feitas; interno: programadas (em relação à meta)
+  const f = (r, p, c, w) => { const C = 2 * Math.PI * r; return `<circle cx="60" cy="60" r="${r}" fill="none" stroke="rgba(128,128,128,.22)" stroke-width="${w}"/><circle cx="60" cy="60" r="${r}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linecap="round" stroke-dasharray="${(Math.min(1, p) * C).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 60 60)"/>`; };
+  return `<svg class="ring" viewBox="0 0 120 120" role="img" aria-label="${Math.round(a * 100)}% feito, ${Math.round(b * 100)}% programado">${f(52, a, '#8e3a8a', 11)}${f(37, b, '#8f99d9', 9)}<text x="60" y="61" text-anchor="middle" font-size="19" font-weight="700" fill="currentColor">${Math.round(a * 100)}%</text><text x="60" y="76" text-anchor="middle" font-size="9" fill="currentColor" opacity=".7">feito</text></svg>`;
 }
 // resumo do ano de serviço na agenda: meta, programadas, feitas e quanto falta
 function agendaYearCard(sy) {
@@ -643,28 +657,30 @@ function agendaYearCard(sy) {
   const upcoming = hoursOf(S.plan.filter(p => inYear(p.date) && p.date > t).reduce((a, p) => a + Number(p.minutes), 0));
   const unplanned = Math.max(0, y.left - upcoming);
   return `<div class="card"><h2>Resumo do ano<span class="sub">set. ${sy - 1} – ago. ${sy}</span></h2>
-    ${y.goal ? progressBar(y.done, y.goal) : ''}
+    <div class="yr">${y.goal ? ringSvg(y.done / y.goal, planned / y.goal) : ''}<div class="yrrows">
     ${y.goal ? `<div class="row"><span>Meta do ano</span><span class="v">${fmtNum(y.goal)}h</span></div>` : ''}
-    <div class="row"><span>Programadas</span><span class="v">${fmtNum(planned)}h</span></div>
-    <div class="row"><span>Feitas</span><span class="v">${fmtNum(y.done)}h</span></div>
+    <div class="row"><span><i class="dot p"></i>Programadas</span><span class="v">${fmtNum(planned)}h</span></div>
+    <div class="row"><span><i class="dot d"></i>Feitas</span><span class="v">${fmtNum(y.done)}h</span></div>
     ${y.goal ? `<div class="row"><span>Faltam para a meta</span><span class="v">${fmtNum(y.left)}h</span></div>` : ''}
-    ${y.goal && y.current && y.left > 0 ? `<div class="row"><span>Ainda sem programar</span><span class="v">${fmtNum(unplanned)}h</span></div>` : ''}
-    </div>`;
+    ${y.goal && y.current && y.left > 0 ? `<div class="row"><span>Ainda sem programar</span><span class="v">${fmtNum(unplanned)}h</span></div>` : ''}</div></div></div>`;
 }
 
 // ---------- leitura da Bíblia ----------
 // programação do PDF "sbr-T": cada grupo de capítulos é uma leitura (id = posição na lista, que nunca muda)
 const BIBLE = (() => {
-  const items = [], groups = [];
-  (window.BIBLE_GROUPS || []).forEach(([name, color, books], gi) => {
+  const items = [], groups = [], books = [];
+  (window.BIBLE_GROUPS || []).forEach(([name, color, bks], gi) => {
     const g = { name, color, items: [] }; groups.push(g);
-    books.forEach(([book, chunks]) => chunks.split(',').forEach(c => {
-      const mk = /[rb]$/.test(c) ? c.slice(-1) : '', ch = c.replace(/[rb]$/, '');
-      const it = { i: items.length, g: gi, book, ch: ch === '*' ? 'livro completo' : ch, mk };
-      items.push(it); g.items.push(it);
-    }));
+    bks.forEach(([book, chunks]) => {
+      const bk = { name: book, g: gi, items: [] }; books.push(bk);
+      chunks.split(',').forEach(c => {
+        const mk = /[rb]$/.test(c) ? c.slice(-1) : '', ch = c.replace(/[rb]$/, '');
+        const it = { i: items.length, g: gi, book, ch: ch === '*' ? 'livro completo' : ch, mk };
+        items.push(it); g.items.push(it); bk.items.push(it);
+      });
+    });
   });
-  return { items, groups };
+  return { items, groups, books };
 })();
 let bibleFilter = 'all', bibleOpen = new Set(), bibleOpenInit = false;
 const bibleData = () => S.settings.bible || {};
@@ -672,50 +688,117 @@ const bibleRead = () => bibleData().read || {};
 const bibleName = () => bibleData().pet || 'Ovelhinha';
 const bibleVisible = () => BIBLE.items.filter(it => bibleFilter === 'all' || it.mk === (bibleFilter === 'red' ? 'r' : 'b'));
 async function bibleSave(patch) { await saveSettings({ bible: { ...bibleData(), ...patch } }); }
+const bibleNotes = () => bibleData().notes || {};
+function completedBooks() { const r = bibleRead(); return BIBLE.books.filter(b => b.items.every(it => r[it.i])); }
+function completedGroups() { const r = bibleRead(); return BIBLE.groups.filter(g => g.items.every(it => r[it.i])); }
+function completedToday() { // livros/grupos concluídos com a leitura de hoje
+  const r = bibleRead(), t = today(), has = x => x.items.some(it => r[it.i] === t);
+  return { books: completedBooks().filter(has), groups: completedGroups().filter(has) };
+}
 function bibleStatus() { // humor da ovelhinha: depende de quantos dias passaram desde a última leitura
   const dates = [...new Set([...Object.values(bibleRead()), ...Object.values(mwbRead())].filter(isYmd))].sort(), t = today();
   const last = dates.length ? dates[dates.length - 1] : null;
   const gap = last ? Math.max(0, Math.round((parseYmd(t) - parseYmd(last)) / 864e5)) : null;
   const set = new Set(dates), d = new Date(); if (!set.has(ymd(d))) d.setDate(d.getDate() - 1);
   let streak = 0; while (set.has(ymd(d))) { streak++; d.setDate(d.getDate() - 1); }
-  const mood = gap === 0 ? 'happy' : gap === 2 ? 'sad' : gap >= 3 ? 'cry' : 'ok';
-  return { gap, streak, mood, total: dates.length };
+  let best = 0, run = 0, prev = null;
+  dates.forEach(x => { run = prev && Math.round((parseYmd(x) - parseYmd(prev)) / 864e5) === 1 ? run + 1 : 1; if (run > best) best = run; prev = x; });
+  const hour = new Date().getHours(), night = hour >= 22 || hour < 5;
+  const done = gap === 0 ? completedToday() : { books: [], groups: [] };
+  const mood = gap === 0 ? (done.books.length ? 'party' : 'happy') : night ? 'sleep' : gap === 2 ? 'sad' : gap >= 3 ? 'cry' : 'ok';
+  return { gap, streak, best, mood, total: dates.length, done };
 }
-function sheepSvg(mood) {
+function sheepSvg(mood, best = 0) {
   const wool = [[100, 100, 46], [62, 96, 28], [138, 96, 28], [76, 66, 26], [124, 66, 26], [100, 56, 24], [66, 122, 24], [134, 122, 24], [100, 128, 26]].map(([x, y, r]) => `<circle cx="${x}" cy="${y}" r="${r}"/>`).join('');
-  const ear = mood === 'happy' ? -18 : mood === 'ok' ? 8 : 38;
-  const sadEyes = mood === 'sad' || mood === 'cry';
-  const eyes = mood === 'happy'
-    ? '<path d="M84 102q6-9 12 0M104 102q6-9 12 0" stroke="#fff" stroke-width="3.5" fill="none" stroke-linecap="round"/>'
+  const joy = mood === 'happy' || mood === 'party', sadEyes = mood === 'sad' || mood === 'cry';
+  const ear = joy ? -18 : mood === 'ok' ? 8 : mood === 'sleep' ? 24 : 38;
+  const eyes = joy ? '<path d="M84 102q6-9 12 0M104 102q6-9 12 0" stroke="#fff" stroke-width="3.5" fill="none" stroke-linecap="round"/>'
+    : mood === 'sleep' ? '<path d="M84 100q6 7 12 0M104 100q6 7 12 0" stroke="#fff" stroke-width="3.2" fill="none" stroke-linecap="round"/>'
     : `<circle cx="90" cy="100" r="6.5" fill="#fff"/><circle cx="110" cy="100" r="6.5" fill="#fff"/><circle cx="${sadEyes ? 90 : 90.5}" cy="${sadEyes ? 102 : 100.5}" r="3.3" fill="#222"/><circle cx="${sadEyes ? 110 : 110.5}" cy="${sadEyes ? 102 : 100.5}" r="3.3" fill="#222"/>`
       + (sadEyes ? '<path d="M82 93l14-6M118 93l-14-6" stroke="#f1e6ea" stroke-width="2.6" stroke-linecap="round"/>' : '');
-  const mouth = mood === 'happy' ? '<path d="M90 114q10 17 20 0z" fill="#ff8fb0" stroke="#ff8fb0" stroke-width="2" stroke-linejoin="round"/>'
+  const mouth = joy ? '<path d="M90 114q10 17 20 0z" fill="#ff8fb0" stroke="#ff8fb0" stroke-width="2" stroke-linejoin="round"/>'
+    : mood === 'sleep' ? '<ellipse cx="100" cy="121" rx="3.2" ry="2.6" fill="#f6c6d8"/>'
     : mood === 'ok' ? '<path d="M93 120q7 4 14 0" stroke="#f6c6d8" stroke-width="3" fill="none" stroke-linecap="round"/>'
     : mood === 'sad' ? '<path d="M92 125q8-9 16 0" stroke="#f6c6d8" stroke-width="3" fill="none" stroke-linecap="round"/>'
     : '<path d="M91 127q9-14 18 0z" fill="#f6c6d8" stroke="#f6c6d8" stroke-width="2" stroke-linejoin="round"/>';
-  const cheeks = mood === 'happy' ? '<circle cx="80" cy="113" r="5.5" fill="#ff9fbf" opacity=".65"/><circle cx="120" cy="113" r="5.5" fill="#ff9fbf" opacity=".65"/>' : '';
+  const cheeks = joy ? '<circle cx="80" cy="113" r="5.5" fill="#ff9fbf" opacity=".65"/><circle cx="120" cy="113" r="5.5" fill="#ff9fbf" opacity=".65"/>' : '';
   const tears = mood === 'cry' ? '<g fill="#6ec1ff"><path class="tear t1" d="M88 108q-5 9 0 12q5-3 0-12z"/><path class="tear t2" d="M112 108q-5 9 0 12q5-3 0-12z"/><path class="tear t3" d="M84 108q-4 8 0 10q4-2 0-10z"/><path class="tear t4" d="M116 108q-4 8 0 10q4-2 0-10z"/></g>' : '';
   const hearts = mood === 'happy' ? '<g fill="#ff6b9a" font-size="16"><text class="heart h1" x="38" y="60">♥</text><text class="heart h2" x="150" y="52">♥</text><text class="heart h3" x="96" y="30">♥</text></g>' : '';
-  return `<svg viewBox="0 0 200 172" role="img" aria-label="${esc(bibleName())}: ${mood === 'happy' ? 'feliz' : mood === 'ok' ? 'esperando' : mood === 'sad' ? 'triste' : 'chorando'}">
+  const confetti = mood === 'party' ? '<g>' + [[30, 20, '#ff6b9a'], [60, 8, '#6ec1ff'], [92, 16, '#ffd166'], [126, 6, '#06d6a0'], [156, 18, '#ff6b9a'], [176, 36, '#6ec1ff'], [14, 46, '#ffd166']].map(([x, y, c], k) => `<rect class="cf c${k % 4}" x="${x}" y="${y}" width="7" height="4" rx="1" fill="${c}"/>`).join('') + '<g fill="#ffc933" font-size="18"><text class="spark s1" x="22" y="74">✦</text><text class="spark s2" x="162" y="70">✦</text></g></g>' : '';
+  const zzz = mood === 'sleep' ? '<g fill="#8e7fb8" font-weight="700"><text class="zz z1" x="132" y="64" font-size="18">z</text><text class="zz z2" x="146" y="48" font-size="14">z</text><text class="zz z3" x="156" y="34" font-size="11">z</text></g>' : '';
+  // acessórios ganhos com a melhor sequência de dias lendo
+  const bow = best >= 3 ? '<g transform="translate(120 58)"><path d="M0 0l-13-8v16zM0 0l13-8v16z" fill="#ff6b9a"/><circle r="3.4" fill="#e0457b"/></g>' : '';
+  const glasses = best >= 7 ? '<g fill="none" stroke="#ffd166" stroke-width="2.4"><circle cx="90" cy="100" r="10"/><circle cx="110" cy="100" r="10"/><path d="M100 100h0M99 99q1-2 2 0"/></g>' : '';
+  const scarf = best >= 30 ? '<g fill="#2a9d8f"><path d="M74 128Q100 148 126 128L129 138Q100 158 71 138Z"/><rect x="113" y="138" width="10" height="22" rx="3"/></g>' : '';
+  const book = best >= 100 ? '<g><rect x="140" y="146" width="26" height="17" rx="2" fill="#8e3a8a"/><rect x="143" y="149" width="20" height="11" rx="1" fill="#fff"/><path d="M153 149v11" stroke="#8e3a8a" stroke-width="1.5"/></g>' : '';
+  const label = { happy: 'feliz', party: 'comemorando', ok: 'esperando', sleep: 'dormindo', sad: 'triste', cry: 'chorando' }[mood];
+  return `<svg viewBox="0 0 200 172" role="img" aria-label="${esc(bibleName())}: ${label}">
     <ellipse cx="100" cy="164" rx="52" ry="5" fill="rgba(0,0,0,.12)"/>
     <g fill="#4a3f45"><rect x="62" y="136" width="10" height="26" rx="4"/><rect x="128" y="136" width="10" height="26" rx="4"/><rect x="84" y="140" width="10" height="22" rx="4"/><rect x="106" y="140" width="10" height="22" rx="4"/></g>
     <g fill="#fff" stroke="#e6dfe3" stroke-width="1.5">${wool}</g>
     <g fill="#4a3f45"><ellipse cx="70" cy="94" rx="15" ry="7.5" transform="rotate(${ear} 78 94)"/><ellipse cx="130" cy="94" rx="15" ry="7.5" transform="rotate(${-ear} 122 94)"/>
     <ellipse cx="100" cy="106" rx="27" ry="31"/></g>
     <g fill="#fff" stroke="#e6dfe3" stroke-width="1.5"><circle cx="90" cy="76" r="12"/><circle cx="110" cy="76" r="12"/><circle cx="100" cy="70" r="12"/></g>
-    ${eyes}${cheeks}${mouth}${tears}${hearts}</svg>`;
+    ${bow}${eyes}${glasses}${cheeks}${mouth}${scarf}${book}${tears}${hearts}${confetti}${zzz}</svg>`;
 }
 function bibleMsg(st) {
   const n = esc(bibleName());
-  if (st.gap === null) return `${n} está esperando você começar a ler. Marque a primeira leitura!`;
+  if (st.mood === 'party') { const g = st.done.groups[0], b = st.done.books[0]; return `${n} está comemorando! Você concluiu ${esc(g ? g.name : b.name)}. ✨`; }
   if (st.gap === 0) return `${n} está feliz! Você leu hoje${st.streak > 1 ? ` — ${st.streak} dias seguidos` : ''}. 💕`;
+  if (st.mood === 'sleep') return `${n} está dormindo… 💤 Amanhã ela espera a sua leitura.`;
+  if (st.gap === null) return `${n} está esperando você começar a ler. Marque a primeira leitura!`;
   if (st.gap === 1) return `${n} está esperando a leitura de hoje${st.streak > 1 ? ` (sequência de ${st.streak} dias)` : ''}.`;
   if (st.gap === 2) return `${n} está triste… faz 2 dias que você não lê.`;
   return `${n} está chorando… faz ${st.gap} dias sem leitura. Leia hoje para consolá-la!`;
 }
+// marcos pessoais (só para acompanhar; sem comparações)
+function bibleMilestones(st) {
+  const read = bibleRead(), total = BIBLE.items.length, n = BIBLE.items.filter(it => read[it.i]).length, pct = n / total * 100;
+  const books = completedBooks().length, groups = completedGroups(), mw = Object.keys(mwbRead()).length;
+  const months = [...new Set(S.time.map(x => monthKey(x.date)))], goalMonths = months.filter(mk => goalFor(mk) > 0 && hoursOf(monthStats(mk).total) >= goalFor(mk)).length;
+  const L = [['📖', 'Primeira leitura', n >= 1], ['🌱', '3 dias seguidos — ganha um laço', st.best >= 3], ['👓', '7 dias seguidos — óculos de leitura', st.best >= 7], ['🧣', '30 dias seguidos — cachecol', st.best >= 30], ['📚', '100 dias seguidos — um livrinho', st.best >= 100],
+    ['✅', 'Primeiro livro concluído', books >= 1], ['✅', '10 livros concluídos', books >= 10], ['🌓', 'Metade da programação', pct >= 50], ['🏁', 'Programação concluída', n === total],
+    ['🗓', '4 semanas da reunião lidas', mw >= 4], ['🗓', '12 semanas da reunião lidas', mw >= 12], ['⏱', 'Meta de horas de um mês atingida', goalMonths >= 1]];
+  groups.forEach(g => L.push(['🔖', `Concluiu: ${g.name}`, true]));
+  return L;
+}
+function bibleMilestonesCard(st) {
+  const L = bibleMilestones(st), got = L.filter(x => x[2]).length;
+  return `<details class="card mlst" data-ms ${bibleMsOpen ? 'open' : ''}><summary><b>Marcos</b><span class="sub">${got} de ${L.length}</span></summary>
+    <div class="sub" style="margin:6px 0">Só para você acompanhar o seu progresso, sem comparar com ninguém.</div>
+    ${L.map(([e, t, ok]) => `<div class="ms ${ok ? 'on' : ''}"><span>${ok ? e : '🔒'}</span><span>${esc(t)}</span></div>`).join('')}</details>`;
+}
+let bibleMsOpen = false;
+// ritmo de leitura e data alvo
+function bibleRhythm(vis, done) {
+  const read = bibleRead(), t = today(), left = vis.length - done;
+  if (!left) return '<div class="sub" style="margin-top:6px">Concluído! ✨</div>';
+  const dated = vis.map(it => read[it.i]).filter(isYmd).sort();
+  let line = '<div class="sub" style="margin-top:8px">Marque algumas leituras com data para calcular o seu ritmo.</div>';
+  if (dated.length) {
+    const first = dated[0], since = Math.round((parseYmd(t) - parseYmd(first)) / 864e5) + 1, win = Math.max(1, Math.min(30, since));
+    const lim = ymd(new Date(Date.now() - (win - 1) * 864e5)), cnt = dated.filter(d => d >= lim).length, rate = cnt / win;
+    if (rate > 0) { const end = new Date(); end.setDate(end.getDate() + Math.ceil(left / rate)); line = `<div class="sub" style="margin-top:8px">Ritmo: <b>${fmtNum(rate * 7)}</b> leituras por semana. No ritmo atual você termina em <b>${MESES[end.getMonth()]} de ${end.getFullYear()}</b>.</div>`; }
+  }
+  const g = bibleData().goal;
+  if (isYmd(g) && g > t) { const days = Math.round((parseYmd(g) - parseYmd(t)) / 864e5) + 1; line += `<div class="sub">Para terminar até <b>${fmtDateShort(g)}/${g.slice(0, 4)}</b>: cerca de <b>${fmtNum(left / days * 7)}</b> leituras por semana (${fmtNum(left / days)} por dia).</div>`; }
+  else if (isYmd(g)) line += '<div class="sub">A data alvo já passou. Escolha outra.</div>';
+  return line + `<div><button class="btn flat" data-act="bible-goal">${isYmd(g) ? 'Mudar data alvo' : 'Definir data alvo'}</button></div>`;
+}
+function bibleReminderCard() {
+  const b = bibleData(), on = !!b.remindOn, hr = b.remindHour != null ? Number(b.remindHour) : 20;
+  return `<div class="card"><h2>Lembrete e resumo</h2>
+    <label class="ck"><input type="checkbox" data-act="bible-remind-toggle" ${on ? 'checked' : ''}> Lembrete diário de leitura</label>
+    ${on ? `<label class="f">Horário do lembrete</label><select data-act="bible-remind-hour">${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === hr ? 'selected' : ''}>${pad(h)}:00</option>`).join('')}</select>
+      ${pushOn ? '<div class="sub">Só avisa se você ainda não leu no dia.</div>' : '<div class="sub" style="color:#d32f2f">As notificações estão desligadas neste aparelho.</div><button class="btn flat" data-act="push-on">Ativar notificações</button>'}` : '<div class="sub">Um aviso no horário que você escolher, só se ainda não tiver lido no dia.</div>'}
+    <label class="ck"><input type="checkbox" data-act="bible-inreport" ${b.inReport ? 'checked' : ''}> Incluir dias de leitura da Bíblia no resumo do mês (ao compartilhar)</label></div>`;
+}
+const bibleMonthDays = mk => new Set([...Object.values(bibleRead()), ...Object.values(mwbRead())].filter(v => isYmd(v) && monthKey(v) === mk)).size;
+
 // leitura semanal da reunião Vida e Ministério (mwb.json é atualizado pelo GitHub Actions a partir do jw.org)
 let mwb = null, mwbLoading = false, mwbOpen = false;
 const mwbRead = () => bibleData().mwb || {};
+const mwbNotes = () => bibleData().mwbNotes || {};
 function loadMwb() {
   if (mwb || mwbLoading) return; mwbLoading = true;
   fetch('mwb.json', { cache: 'no-cache' }).then(r => (r.ok ? r.json() : null)).then(j => { mwb = (j && j.weeks) || []; }).catch(() => { mwb = []; })
@@ -728,17 +811,17 @@ function mwbCard() {
   const cur = mwb.find(w => w.start <= t && t <= w.end) || mwb.find(w => w.start > t) || mwb[mwb.length - 1];
   const isNow = cur.start <= t && t <= cur.end;
   const row = w => `<div class="bi ${read[w.start] ? 'ok' : ''}"><input type="checkbox" data-act="mwb-toggle" data-s="${w.start}" ${read[w.start] ? 'checked' : ''} aria-label="Li ${esc(w.reading)}">
-    <div class="bt col"><b class="bc" style="flex:none">${esc(w.reading)}</b><small class="bd">${esc(w.label)}${read[w.start] ? ' · ✓ lida' + lidaTxt(read[w.start]) : w.end < t ? ' · <span style="color:#d32f2f">atrasada</span>' : ''}</small></div></div>`;
+    <div class="bt col" data-act="mwb-note" data-s="${w.start}" style="cursor:pointer"><b class="bc" style="flex:none">${esc(w.reading)}</b><small class="bd">${mwbNotes()[w.start] ? '📝 ' : ''}${esc(w.label)}${read[w.start] ? ' · ✓ lida' + lidaTxt(read[w.start]) : w.end < t ? ' · <span style="color:#d32f2f">atrasada</span>' : ''}</small></div></div>`;
   const done = mwb.filter(w => read[w.start]).length;
   return `<div class="card mwb"><h2>Leitura da semana<span class="sub">${isNow ? 'esta semana' : cur.start > t ? 'próxima semana' : 'última semana'}</span></h2>
     ${cur.image ? `<img class="mwbimg" src="${esc(cur.image)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}
     <div class="sub" style="margin-bottom:2px">Reunião Vida e Ministério · ${esc(cur.label)}</div>
     <label class="ck"><input type="checkbox" data-act="mwb-toggle" data-s="${cur.start}" ${read[cur.start] ? 'checked' : ''}> <span><b>${esc(cur.reading || 'Leitura da semana')}</b>${read[cur.start] ? ` <span class="sub">· lida${lidaTxt(read[cur.start])}</span>` : ''}</span></label>
-    <div style="display:flex;gap:4px;flex-wrap:wrap">${cur.readingUrl ? `<a class="btn flat" href="${esc(cur.readingUrl)}" target="_blank" rel="noopener">Abrir leitura</a>` : ''}${cur.url ? `<a class="btn flat" href="${esc(cur.url)}" target="_blank" rel="noopener">Apostila</a>` : ''}</div>
+    <div>${mwbNotes()[cur.start] ? `<div class="sub" style="white-space:pre-wrap;margin:2px 0 4px">📝 ${esc(mwbNotes()[cur.start])}</div>` : ''}<div style="display:flex;gap:4px;flex-wrap:wrap"><button class="btn flat" data-act="mwb-note" data-s="${cur.start}">${mwbNotes()[cur.start] ? 'Editar anotação' : 'Anotar'}</button>${cur.readingUrl ? `<a class="btn flat" href="${esc(cur.readingUrl)}" target="_blank" rel="noopener">Abrir leitura</a>` : ''}${cur.url ? `<a class="btn flat" href="${esc(cur.url)}" target="_blank" rel="noopener">Apostila</a>` : ''}</div></div>
     <details class="mwbl" data-mw ${mwbOpen ? 'open' : ''}><summary>Todas as semanas · ${done} de ${mwb.length} lidas</summary>${mwb.some(w => w.end < t && !read[w.start]) ? '<button class="btn flat" data-act="mwb-catchup">Marcar semanas anteriores como lidas</button>' : ''}${mwb.map(row).join('')}</details></div>`;
 }
 function viewBible() {
-  const st = bibleStatus(), read = bibleRead(), plan = bibleData().plan || {}, t = today();
+  const st = bibleStatus(), read = bibleRead(), plan = bibleData().plan || {}, notes = bibleNotes(), t = today();
   const vis = bibleVisible(), done = vis.filter(it => read[it.i]).length, pct = vis.length ? Math.round(done / vis.length * 100) : 0;
   loadMwb();
   const next = vis.find(it => !read[it.i]);
@@ -752,23 +835,26 @@ function viewBible() {
     const rows = its.map(it => { const showBook = it.book !== lastBook; lastBook = it.book;
       return `<div class="bi ${read[it.i] ? 'ok' : ''}"><input type="checkbox" data-act="bible-toggle" data-i="${it.i}" ${read[it.i] ? 'checked' : ''} aria-label="Marcar ${esc(it.book)} ${esc(it.ch)}">
         <div class="bt" data-act="bible-edit" data-i="${it.i}"><span class="bk">${showBook ? esc(it.book) : ''}</span>${marker(it.mk)}<span class="bc">${esc(it.ch)}</span>
-        <span class="bd">${read[it.i] ? '✓ ' + fmtDateShort(read[it.i]) : plan[it.i] ? '🗓 ' + fmtDateShort(plan[it.i]) : ''}</span></div></div>`; }).join('');
+        <span class="bd">${notes[it.i] ? '📝 ' : ''}${read[it.i] ? '✓ ' + fmtDateShort(read[it.i]) : plan[it.i] ? '🗓 ' + fmtDateShort(plan[it.i]) : ''}</span></div></div>`; }).join('');
     return `<details class="bgrp" data-g="${gi}" ${bibleOpen.has(gi) ? 'open' : ''} style="--gc:${g.color}"><summary><span>${esc(g.name)}</span><span class="sub">${gd}/${its.length}</span></summary>${rows}</details>`;
   }).join('');
   return shell({
     title: 'Leitura da Bíblia',
-    body: `<div class="card pet"><div class="sheep ${st.mood}" data-act="bible-pet">${sheepSvg(st.mood)}</div>
+    body: `<div class="card pet"><div class="sheep ${st.mood}" data-act="bible-pet">${sheepSvg(st.mood, st.best)}</div>
       <div class="petmsg">${bibleMsg(st)}</div>
-      <div class="sub" style="text-align:center">Dias lendo: ${st.total} · Sequência: ${st.streak}</div></div>
+      <div class="sub" style="text-align:center">Dias lendo: ${st.total} · Sequência: ${st.streak} · Melhor: ${st.best}</div></div>
       ${mwbCard()}
       <div class="card"><h2>Progresso<span class="sub">${done} de ${vis.length} leituras</span></h2>
         <div class="pbar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pct}%"></i></div>
         <div class="sub" style="display:flex;justify-content:space-between"><span>${pct}%</span><span>${vis.length - done} faltam</span></div>
         <div class="chips">${chip('all', 'Toda a Bíblia')}${chip('red', '<span class="mk r">♦</span> Histórica')}${chip('blue', '<span class="mk b">●</span> Congregação')}</div>
-        ${bibleFilter === 'red' ? '<div class="sub">Visão histórica geral dos tratos de Deus com os israelitas.</div>' : bibleFilter === 'blue' ? '<div class="sub">Visão cronológica do desenvolvimento da congregação cristã.</div>' : '<div class="sub">Leia os livros pela ordem ou escolha os marcadores ♦ e ●.</div>'}</div>
+        ${bibleFilter === 'red' ? '<div class="sub">Visão histórica geral dos tratos de Deus com os israelitas.</div>' : bibleFilter === 'blue' ? '<div class="sub">Visão cronológica do desenvolvimento da congregação cristã.</div>' : '<div class="sub">Leia os livros pela ordem ou escolha os marcadores ♦ e ●.</div>'}
+        ${bibleRhythm(vis, done)}</div>
       <div class="card"><h2>Próxima leitura<button class="btn flat" data-act="bible-catchup" style="padding:4px 8px;font-size:12px">Já li até…</button></h2>${next ? `<div class="row"><span><b>${esc(next.book)} ${esc(next.ch)}</b></span><button class="btn flat" data-act="bible-today" data-i="${next.i}">Li hoje</button></div>` : '<div class="sub">Você concluiu toda a programação! 🎉</div>'}
         ${!Object.keys(read).length ? '<div class="sub">Já lê a Bíblia há mais tempo? Toque em “Já li até…” para marcar tudo até onde você parou.</div>' : ''}
         ${planned.length ? `<div class="sub">Previstas até hoje e ainda não lidas: <b>${planned.length}</b> (${esc(planned.slice(0, 3).map(x => x.book + ' ' + x.ch).join(', '))}${planned.length > 3 ? '…' : ''})</div>` : ''}</div>
+      ${bibleReminderCard()}
+      ${bibleMilestonesCard(st)}
       ${groups}`,
   });
 }
@@ -793,12 +879,14 @@ async function bibleCatchupDialog() {
 async function bibleEditDialog(i) {
   const it = BIBLE.items[i], read = bibleRead(), plan = bibleData().plan || {};
   await dialog({ title: `${it.book} ${it.ch}`, ok: 'Salvar', html: '<p class="sub">Deixe a data de leitura em branco se ainda não leu.</p>',
-    fields: [{ name: 'read', label: 'Data em que leu', type: 'date', value: isYmd(read[i]) ? read[i] : '' }, { name: 'plan', label: 'Data em que pretende ler', type: 'date', value: plan[i] || '' }],
+    fields: [{ name: 'read', label: 'Data em que leu', type: 'date', value: isYmd(read[i]) ? read[i] : '' }, { name: 'plan', label: 'Data em que pretende ler', type: 'date', value: plan[i] || '' },
+      { name: 'note', label: 'Anotação (ex.: versículo que me marcou)', type: 'textarea', value: bibleNotes()[i] || '' }],
     onSubmit: async v => {
       const r = { ...read }, p = { ...plan };
       if (v.read) r[i] = v.read; else if (read[i] !== 'prev') delete r[i]; // 'prev' = lida antes de usar o app (desmarque pela caixinha)
       if (v.plan) p[i] = v.plan; else delete p[i];
-      await bibleSave({ read: r, plan: p }); render();
+      const nt = { ...bibleNotes() }; if ((v.note || '').trim()) nt[i] = v.note.trim().slice(0, 500); else delete nt[i];
+      await bibleSave({ read: r, plan: p, notes: nt }); render();
     } });
 }
 
@@ -882,7 +970,7 @@ function render() {
   if ($('#main')) $('#main').scrollTop = scroll;
   const pq = $('#pq'); if (pq) { pq.oninput = e => { peopleQuery = e.target.value; const pos = e.target.selectionStart; render(); const n = $('#pq'); n.focus(); n.setSelectionRange(pos, pos); }; }
   if (r.name === 'map') initMap();
-  if (r.name === 'settings') refreshPush();
+  if (r.name === 'settings' || r.name === 'bible') refreshPush();
   if (r.name === 'backup' && bkList === null && navigator.onLine) loadBackups();
   clearInterval(tickInterval);
   if (r.name === 'home' && $('#tclock')) tickInterval = setInterval(() => { const c = $('#tclock'); if (c) c.textContent = fmtClock(timer.elapsed()); }, 1000);
@@ -998,7 +1086,8 @@ async function planDialog(date) {
       { name: 'unit', label: 'Unidade', type: 'select', value: 'w', options: [['d', 'dia(s)'], ['w', 'semana(s)'], ['m', 'mês(es)']], group: 'cust' },
       ...order.map(d => ({ name: 'wd' + d, label: DIAS[d].replace('.', ''), type: 'check', value: d === parseYmd(date).getDay(), group: 'wd' })),
       { name: 'until', label: 'Repetir até', type: 'date', value: endYear, group: 'until' }],
-    html: done.length ? `<p class="sub">Registrado neste dia: <b>${fmtDur(done.reduce((a, x) => a + Number(x.minutes), 0))}</b></p>` : '',
+    html: (done.length ? `<p class="sub">Registrado neste dia: <b>${fmtDur(done.reduce((a, x) => a + Number(x.minutes), 0))}</b></p>` : '')
+      + (S.person.filter(p => p.nextVisit === date).length ? `<p class="sub">Visitas marcadas: <b>${esc(S.person.filter(p => p.nextVisit === date).map(p => p.name).join(', '))}</b></p>` : ''),
     onOpen: dlg => {
       const sel = dlg.querySelector('[name=rep]'), unit = dlg.querySelector('[name=unit]'), g = k => dlg.querySelector(`[data-grp=${k}]`);
       const sync = () => {
@@ -1050,7 +1139,7 @@ async function profileDialog() {
 function reportText(mk) {
   const s = monthStats(mk), nome = S.user && S.user.name && S.user.name !== S.user.username ? S.user.name : '';
   const h = x => fmtDur(x).replace('h', '');
-  return [`Relatório de serviço — ${monthLabel(mk)}`, nome && `Nome: ${nome}`, `Horas: ${h(s.ministry)}`, s.ldc ? `Horas no LDC: ${h(s.ldc)}` : '', `Estudos bíblicos: ${s.studies}`, `Revisitas: ${s.revisitas}`, `Vídeos mostrados: ${s.videos}`, `Perfil: ${profileName(profile())}`].filter(Boolean).join('\n');
+  return [`Relatório de serviço — ${monthLabel(mk)}`, nome && `Nome: ${nome}`, `Horas: ${h(s.ministry)}`, s.ldc ? `Horas no LDC: ${h(s.ldc)}` : '', `Estudos bíblicos: ${s.studies}`, `Revisitas: ${s.revisitas}`, `Vídeos mostrados: ${s.videos}`, `Perfil: ${profileName(profile())}`, bibleData().inReport && bibleMonthDays(mk) ? `Dias de leitura da Bíblia: ${bibleMonthDays(mk)}` : ''].filter(Boolean).join('\n');
 }
 function pdfBytes(title, rows, footer) { // PDF simples (1 página A4, Helvetica) escrito à mão, sem bibliotecas
   const map = { '—': '\\227', '–': '\\226', '•': '\\225', '“': '\\223', '”': '\\224', '’': '\\222' };
@@ -1244,6 +1333,17 @@ const actions = {
     try { const ks = await caches.keys(); await Promise.all(ks.map(k => caches.delete(k))); } catch { /* sem suporte */ }
     location.reload();
   },
+  'mwb-note': el => { const k = el.dataset.s, w = (mwb || []).find(x => x.start === k); return dialog({ title: `Anotação — ${w ? w.reading : k}`, ok: 'Salvar',
+    fields: [{ name: 'note', label: 'Anotação (ex.: ponto que me marcou)', type: 'textarea', value: mwbNotes()[k] || '' }],
+    onSubmit: async v => { const nt = { ...mwbNotes() }; if ((v.note || '').trim()) nt[k] = v.note.trim().slice(0, 500); else delete nt[k]; await bibleSave({ mwbNotes: nt }); render(); } }); },
+  'bible-goal': () => dialog({ title: 'Data alvo', ok: 'Salvar', html: '<p class="sub">Quando você gostaria de terminar a programação?</p>',
+    fields: [{ name: 'g', label: 'Terminar até', type: 'date', value: isYmd(bibleData().goal) ? bibleData().goal : '', required: true }],
+    extra: isYmd(bibleData().goal) ? [{ label: 'Remover', run: async () => { await bibleSave({ goal: null }); render(); } }] : [],
+    onSubmit: async v => { await bibleSave({ goal: v.g }); render(); } }),
+  'bible-remind-toggle': el => guard(async () => { await bibleSave({ remindOn: el.checked, remindHour: bibleData().remindHour != null ? bibleData().remindHour : 20 }); if (el.checked && !pushOn) toast('Ative as notificações para receber o lembrete'); render(); }),
+  'bible-remind-hour': el => guard(async () => { await bibleSave({ remindHour: +el.value }); toast('Horário salvo'); }),
+  'bible-inreport': el => guard(async () => { await bibleSave({ inReport: el.checked }); render(); }),
+  'go-bible': () => go('bible'),
   'bible-catchup': () => bibleCatchupDialog(),
   'mwb-catchup': () => guard(async () => {
     const t = today(), old = (mwb || []).filter(w => w.end < t && !mwbRead()[w.start]); if (!old.length) return toast('Nenhuma semana anterior pendente');
@@ -1278,18 +1378,18 @@ const actions = {
   lmode: el => { loginMode = el.dataset.v; render(); },
 };
 
-document.addEventListener('toggle', e => { const d = e.target; if (!d.matches) return; if (d.matches('details[data-g]')) { const g = +d.dataset.g; d.open ? bibleOpen.add(g) : bibleOpen.delete(g); } else if (d.matches('details[data-mw]')) mwbOpen = d.open; }, true);
+document.addEventListener('toggle', e => { const d = e.target; if (!d.matches) return; if (d.matches('details[data-g]')) { const g = +d.dataset.g; d.open ? bibleOpen.add(g) : bibleOpen.delete(g); } else if (d.matches('details[data-mw]')) mwbOpen = d.open; else if (d.matches('details[data-ms]')) bibleMsOpen = d.open; }, true);
 document.addEventListener('click', e => {
   const g = e.target.closest('[data-go]'); if (g) { drawerOpen = false; go(g.dataset.go); return; }
   if (e.target.closest('a[href^="http"], a[href^="tel:"]')) return;
-  const el = e.target.closest('[data-act]'); if (!el || el.matches('input[type=checkbox]')) return;
+  const el = e.target.closest('[data-act]'); if (!el || el.matches('input[type=checkbox], select')) return;
   if (el.tagName === 'A' && el.getAttribute('href') === '#') e.preventDefault();
   if (el.matches('dialog *')) return;
   const fn = actions[el.dataset.act]; if (fn) { if (!['chart-metric-menu', 'chart-years-menu', 'report-menu'].includes(el.dataset.act) && (chartMenu || menuOpen)) { chartMenu = null; menuOpen = null; } guard(() => fn(el)); }
 });
 document.addEventListener('change', e => {
   const el = e.target.closest('[data-act]');
-  if (el && el.matches('input[type=checkbox]') && actions[el.dataset.act]) { guard(() => actions[el.dataset.act](el)); return; }
+  if (el && el.matches('input[type=checkbox], select') && actions[el.dataset.act]) { guard(() => actions[el.dataset.act](el)); return; }
   if (e.target.id === 'impfile' && e.target.files[0]) {
     const f = e.target.files[0]; e.target.value = '';
     guard(async () => {
@@ -1384,7 +1484,7 @@ async function pushDisable() {
   await sb.from('push_subs').delete().eq('endpoint', sub.endpoint); await sub.unsubscribe();
 }
 let pushOn = false;
-async function refreshPush() { try { const s = await pushSub(); const on = !!s && Notification.permission === 'granted'; if (on !== pushOn) { pushOn = on; if (route().name === 'settings') render(); } } catch { /* sem suporte */ } }
+async function refreshPush() { try { const s = await pushSub(); const on = !!s && Notification.permission === 'granted'; if (on !== pushOn) { pushOn = on; if (['settings', 'bible'].includes(route().name) && !document.querySelector('dialog[open]')) render(); } } catch { /* sem suporte */ } }
 
 // ---------- bloqueio por PIN (neste aparelho) ----------
 const PIN_KEY = 'mr_pin';
