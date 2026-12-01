@@ -173,3 +173,6 @@ html[data-theme=dark] .drawer svg { fill:var(--mut); }
 #map { height:calc(100dvh - 270px); min-height:280px; border-radius:10px; overflow:hidden; background:#ddd; z-index:0; }
 .leaflet-container { font:inherit; }
 html[data-theme=dark] .leaflet-popup-content-wrapper, html[data-theme=dark] .leaflet-popup-tip { background:var(--card); color:var(--txt); }
+
+.grp-wd { display:flex; flex-wrap:wrap; gap:0 14px; margin-top:6px; }
+.grp-wd label.ck { font-size:15px; padding:4px 0; gap:6px; }

@@ -76,7 +76,9 @@ function netBadge() {
 }
 async function runOp(o) {
   if (o.t === 'up') must(await sb.from('records').upsert(o.row));
+  else if (o.t === 'upm') must(await sb.from('records').upsert(o.rows));
   else if (o.t === 'del') must(await sb.from('records').delete().eq('id', o.id));
+  else if (o.t === 'delm') must(await sb.from('records').delete().in('id', o.ids));
   else if (o.t === 'delvisits') must(await sb.from('records').delete().eq('kind', 'visit').eq('data->>personId', o.id));
   else if (o.t === 'set') must(await sb.from('settings').upsert({ user_id: o.uid, data: o.data }));
 }
@@ -117,6 +119,23 @@ async function save(kind, obj) {
   S[kind] = obj.id && S[kind].some(x => x.id === id) ? S[kind].map(x => (x.id === id ? saved : x)) : [...S[kind], saved];
   cacheSave();
   return saved;
+}
+async function saveMany(kind, objs) { // grava vários registros de uma vez (ex.: programação repetida)
+  const items = objs.map(o => ({ ...o, id: o.id || uuid() }));
+  for (let i = 0; i < items.length; i += 200) {
+    const rows = items.slice(i, i + 200).map(o => ({ id: o.id, user_id: S.user.id, kind, data: stripId(o), updated_at: new Date().toISOString() }));
+    await exec({ t: 'upm', rows });
+  }
+  const ids = new Set(items.map(o => o.id));
+  S[kind] = [...S[kind].filter(x => !ids.has(x.id)), ...items];
+  cacheSave();
+  return items;
+}
+async function removeMany(kind, objs, label) {
+  const ids = objs.map(o => o.id);
+  for (let i = 0; i < ids.length; i += 100) await exec({ t: 'delm', ids: ids.slice(i, i + 100) });
+  const set = new Set(ids); S[kind] = S[kind].filter(x => !set.has(x.id)); cacheSave();
+  if (objs.length) showUndo(label || `${objs.length} itens apagados`, async () => { await saveMany(kind, objs); });
 }
 const KIND_NAME = { time: 'Tempo', report: 'Relatório', person: 'Interessado', visit: 'Visita', territory: 'Território', plan: 'Planejamento' };
 let undoTimer, lastRem = { t: 0, items: [] };
@@ -167,6 +186,9 @@ async function guard(fn) { try { await fn(); } catch (e) { toast(e.message || 'E
 
 // ---------- diálogos ----------
 function field(f) {
+  return f.group ? `<div class="grp grp-${f.group}" data-grp="${f.group}">${field1(f)}</div>` : field1(f);
+}
+function field1(f) {
   const v = f.value ?? '';
   if (f.type === 'check') return `<label class="ck"><input type="checkbox" name="${f.name}" ${v ? 'checked' : ''}> ${esc(f.label)}</label>`;
   let input;
@@ -175,7 +197,7 @@ function field(f) {
   else input = `<input type="${f.type || 'text'}" name="${f.name}" value="${esc(v)}" ${f.min != null ? `min="${f.min}"` : ''} ${f.max != null ? `max="${f.max}"` : ''} ${f.step ? `step="${f.step}"` : ''} ${f.required ? 'required' : ''} ${f.inputmode ? `inputmode="${f.inputmode}" maxlength="${f.inputmode === 'numeric' ? 4 : ''}"` : ''} ${f.auto ? `autocomplete="${f.auto}"` : ''}>`;
   return `<label class="f">${esc(f.label)}</label>${input}`;
 }
-function dialog({ title, fields = [], html = '', ok = 'Salvar', extra = [], onSubmit }) {
+function dialog({ title, fields = [], html = '', ok = 'Salvar', extra = [], onSubmit, onOpen }) {
   return new Promise(resolve => {
     const dlg = document.createElement('dialog');
     dlg.innerHTML = `<form method="dialog"><h3>${esc(title)}</h3>${html}${fields.map(field).join('')}<div class="actions">
@@ -193,6 +215,7 @@ function dialog({ title, fields = [], html = '', ok = 'Salvar', extra = [], onSu
       try { if (onSubmit) await onSubmit(vals, dlg); close(vals); } catch (err) { toast(err.message); }
     };
     dlg.showModal();
+    if (onOpen) onOpen(dlg);
     const first = dlg.querySelector('input:not([type=checkbox]),textarea'); if (first && !first.value) first.focus();
   });
 }
@@ -607,8 +630,25 @@ function viewAgenda() {
       <div class="row"><span>Horas no ano de serviço:</span><span class="v">${fmtNum(hoursOf(agendaTotal(yearStart, yearEnd)))}h</span></div>
       <label class="ck"><input type="checkbox" data-act="agenda-toggle" ${agendaFromReport() ? 'checked' : ''}> Atualizar do relatório atual</label>
       <div class="sub">Em roxo: horas já feitas. Em azul claro: planejadas. Toque em um dia para planejar.</div></div>
+      ${agendaYearCard(sy)}
       ${calendar(mk)}${calendar(addMonths(mk, 1))}`,
   });
+}
+// resumo do ano de serviço na agenda: meta, programadas, feitas e quanto falta
+function agendaYearCard(sy) {
+  const y = yearStats(sy), t = today();
+  const inYear = d => serviceYearOf(monthKey(d)) === sy;
+  const planned = hoursOf(S.plan.filter(p => inYear(p.date)).reduce((a, p) => a + Number(p.minutes), 0));
+  const upcoming = hoursOf(S.plan.filter(p => inYear(p.date) && p.date > t).reduce((a, p) => a + Number(p.minutes), 0));
+  const unplanned = Math.max(0, y.left - upcoming);
+  return `<div class="card"><h2>Resumo do ano<span class="sub">set. ${sy - 1} – ago. ${sy}</span></h2>
+    ${y.goal ? progressBar(y.done, y.goal) : ''}
+    ${y.goal ? `<div class="row"><span>Meta do ano</span><span class="v">${fmtNum(y.goal)}h</span></div>` : ''}
+    <div class="row"><span>Programadas</span><span class="v">${fmtNum(planned)}h</span></div>
+    <div class="row"><span>Feitas</span><span class="v">${fmtNum(y.done)}h</span></div>
+    ${y.goal ? `<div class="row"><span>Faltam para a meta</span><span class="v">${fmtNum(y.left)}h</span></div>` : ''}
+    ${y.goal && y.current && y.left > 0 ? `<div class="row"><span>Ainda sem programar</span><span class="v">${fmtNum(unplanned)}h</span></div>` : ''}
+    </div>`;
 }
 
 function viewHelp() {
@@ -617,7 +657,7 @@ function viewHelp() {
     <b>Relatório</b> — totais do mês e do ano de serviço (setembro–agosto). No menu ⋮ há o gráfico comparando os anos.<br><br>
     <b>Interessados</b> — pessoas, endereços e visitas. Agrupados por bairro.<br><br>
     <b>Território</b> — cartões de território e quando foram trabalhados pela última vez.<br><br>
-    <b>Agenda</b> — planeje horas por dia no calendário.<br><br>
+    <b>Agenda</b> — planeje horas por dia no calendário (com repetição diária, semanal, mensal ou personalizada) e veja no resumo quanto foi programado, feito e quanto falta no ano.<br><br>
     <b>Instalar no iPhone</b> — abra no Safari, toque em Compartilhar e escolha “Adicionar à Tela de Início”. Faça o login de novo dentro do app instalado.</div></div>` });
 }
 let bkList = null;
@@ -769,23 +809,75 @@ function territoryDialog(t) {
     },
   });
 }
+// datas de uma programação repetida: diária, semanal, mensal ou personalizada (a cada N dias/semanas/meses)
+function repeatDates(start, kind, until, opt = {}) {
+  const a = parseYmd(start), end = parseYmd(until), out = [start], MAX = 400;
+  const unit = kind === 'daily' ? 'd' : kind === 'weekly' ? 'w' : kind === 'monthly' ? 'm' : opt.unit || 'd';
+  const n = kind === 'custom' ? Math.max(1, Math.floor(Number(opt.n) || 1)) : 1;
+  if (unit === 'm') {
+    for (let i = 1; out.length < MAX; i++) {
+      const first = new Date(a.getFullYear(), a.getMonth() + i * n, 1), last = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+      const d = new Date(first.getFullYear(), first.getMonth(), Math.min(a.getDate(), last));
+      if (d > end) break; out.push(ymd(d));
+    }
+  } else if (unit === 'w' && kind === 'custom' && opt.days && opt.days.length) { // semanas com dias da semana escolhidos
+    const ws = S.settings.weekStart === 1 ? 1 : 0, anchor = new Date(a); anchor.setDate(a.getDate() - ((a.getDay() - ws + 7) % 7));
+    for (let d = new Date(a.getFullYear(), a.getMonth(), a.getDate() + 1); d <= end && out.length < MAX; d.setDate(d.getDate() + 1)) {
+      const wk = Math.floor(Math.round((d - anchor) / 864e5) / 7);
+      if (wk % n === 0 && opt.days.includes(d.getDay())) out.push(ymd(d));
+    }
+  } else {
+    const step = (unit === 'w' ? 7 : 1) * n;
+    for (let d = new Date(a.getFullYear(), a.getMonth(), a.getDate() + step); d <= end && out.length < MAX; d.setDate(d.getDate() + step)) out.push(ymd(d));
+  }
+  return out;
+}
 async function planDialog(date) {
   const cur = S.plan.find(p => p.date === date), done = S.time.filter(t => t.date === date);
+  const ws = S.settings.weekStart === 1 ? 1 : 0, order = [...Array(7).keys()].map(i => (i + ws) % 7);
+  const sy = serviceYearOf(monthKey(date)), endYear = `${sy}-08-31`;
+  const series = cur && cur.series ? S.plan.filter(p => p.series === cur.series && p.date >= date) : [];
   await dialog({
     title: 'Definir tempo — ' + fmtDateLong(date), ok: 'Definir',
     fields: [{ name: 'h', label: 'Horas', type: 'number', min: 0, max: 24, value: cur ? Math.floor(cur.minutes / 60) : 1 },
-      { name: 'm', label: 'Minutos', type: 'number', min: 0, max: 59, value: cur ? cur.minutes % 60 : 0 }, { name: 'note', label: 'Notas', value: cur?.note }],
+      { name: 'm', label: 'Minutos', type: 'number', min: 0, max: 59, value: cur ? cur.minutes % 60 : 0 }, { name: 'note', label: 'Notas', value: cur?.note },
+      { name: 'rep', label: 'Repetir', type: 'select', value: 'none', options: [['none', 'Não repetir'], ['daily', 'Diariamente'], ['weekly', 'Semanalmente (mesmo dia da semana)'], ['monthly', 'Mensalmente (mesmo dia do mês)'], ['custom', 'Personalizado…']] },
+      { name: 'n', label: 'A cada', type: 'number', min: 1, max: 60, value: 1, group: 'cust' },
+      { name: 'unit', label: 'Unidade', type: 'select', value: 'w', options: [['d', 'dia(s)'], ['w', 'semana(s)'], ['m', 'mês(es)']], group: 'cust' },
+      ...order.map(d => ({ name: 'wd' + d, label: DIAS[d].replace('.', ''), type: 'check', value: d === parseYmd(date).getDay(), group: 'wd' })),
+      { name: 'until', label: 'Repetir até', type: 'date', value: endYear, group: 'until' }],
     html: done.length ? `<p class="sub">Registrado neste dia: <b>${fmtDur(done.reduce((a, x) => a + Number(x.minutes), 0))}</b></p>` : '',
+    onOpen: dlg => {
+      const sel = dlg.querySelector('[name=rep]'), unit = dlg.querySelector('[name=unit]'), g = k => dlg.querySelector(`[data-grp=${k}]`);
+      const sync = () => {
+        const r = sel.value, c = r === 'custom';
+        g('cust').style.display = c ? '' : 'none'; g('until').style.display = r === 'none' ? 'none' : '';
+        g('wd').style.display = c && unit.value === 'w' ? '' : 'none';
+      };
+      sel.onchange = unit.onchange = sync; sync();
+    },
     extra: [
       ...(cur ? [{ label: 'Limpar planejado', run: async () => { await remove('plan', cur.id); render(); } }] : []),
+      ...(series.length > 1 ? [{ label: `Limpar repetição (${series.length} dias)`, run: async () => {
+        if (!(await confirmDlg('Limpar repetição?', `Apaga o planejado deste dia em diante (${series.length} dias).`, 'Limpar'))) return false;
+        await removeMany('plan', series, `${series.length} dias apagados`); render(); } }] : []),
       ...(done.length ? [{ label: 'Apagar horas registradas', run: async () => {
         if (!(await confirmDlg('Apagar horas registradas?', `${fmtDateLong(date)}: ${fmtDur(done.reduce((a, x) => a + Number(x.minutes), 0))}`, 'Apagar'))) return false;
         for (const x of done) await remove('time', x.id); render(); } }] : []),
     ],
     onSubmit: async v => {
       const minutes = Number(v.h || 0) * 60 + Number(v.m || 0);
-      if (minutes <= 0) { if (cur) await remove('plan', cur.id); } else await save('plan', { ...(cur || {}), date, minutes, note: v.note });
-      render();
+      if (minutes <= 0) { if (cur) await remove('plan', cur.id); render(); return; }
+      if (v.rep === 'none') { await save('plan', { ...(cur || {}), date, minutes, note: v.note }); render(); return; }
+      if (!v.until || v.until < date) throw new Error('“Repetir até” precisa ser depois do dia escolhido');
+      if (v.until > ymd(new Date(parseYmd(date).getFullYear() + 2, 11, 31))) throw new Error('Escolha uma data final em até 2 anos');
+      const days = order.filter(d => v['wd' + d]);
+      if (v.rep === 'custom' && v.unit === 'w' && !days.length) throw new Error('Escolha pelo menos um dia da semana');
+      const dates = repeatDates(date, v.rep, v.until, { n: v.n, unit: v.unit, days });
+      const sid = uuid(), byDate = Object.fromEntries(S.plan.map(p => [p.date, p]));
+      const objs = dates.map(d => ({ ...(byDate[d] || {}), date: d, minutes, note: v.note, series: sid }));
+      await saveMany('plan', objs);
+      render(); toast(`${objs.length} dia${objs.length === 1 ? '' : 's'} programado${objs.length === 1 ? '' : 's'}`);
     },
   });
 }
