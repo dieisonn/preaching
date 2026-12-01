@@ -1101,6 +1101,7 @@ async function planDialog(date) {
       { label: cur ? `Lançar ${fmtDur(cur.minutes)}` : 'Lançar horas', run: async () => {
         const r = await timeDialog(null, { date, minutes: cur ? Number(cur.minutes) : 60, note: cur?.note || '' });
         return r ? undefined : false; } },
+      ...done.map(x => ({ label: `Editar ${fmtDur(x.minutes)} lançadas`, run: async () => (await timeDialog(x)) ? undefined : false })),
       ...(cur ? [{ label: 'Limpar planejado', run: async () => { await remove('plan', cur.id); render(); } }] : []),
       ...(series.length > 1 ? [{ label: `Limpar repetição (${series.length} dias)`, run: async () => {
         if (!(await confirmDlg('Limpar repetição?', `Apaga o planejado deste dia em diante (${series.length} dias).`, 'Limpar'))) return false;
