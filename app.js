@@ -803,7 +803,7 @@ async function bibleEditDialog(i) {
 }
 
 function viewHelp() {
-  return shell({ left: 'back', title: 'Ajuda', body: `<div class="card"><h2>Como usar</h2><div class="sub" style="line-height:1.55">
+  return shell({ left: 'back', title: 'Ajuda', body: `<div class="card"><h2>Atualizar o app</h2><div class="sub">O app se atualiza sozinho ao abrir. Se algo novo não aparecer, toque abaixo.</div><div style="margin-top:8px"><button class="btn flat" data-act="force-update">Buscar atualização</button></div></div><div class="card"><h2>Como usar</h2><div class="sub" style="line-height:1.55">
     <b>Início</b> — cronômetro de serviço, estatísticas do mês e quanto falta para o alvo. Use + para lançar horas manualmente.<br><br>
     <b>Relatório</b> — totais do mês e do ano de serviço (setembro–agosto). No menu ⋮ há o gráfico comparando os anos.<br><br>
     <b>Interessados</b> — pessoas, endereços e visitas. Agrupados por bairro.<br><br>
@@ -1238,6 +1238,12 @@ const actions = {
     await bibleSave({ mwb: r }); render();
   }),
   'bible-today': el => guard(async () => { await bibleSave({ read: { ...bibleRead(), [+el.dataset.i]: today() } }); render(); toast('Leitura registrada!'); }),
+  'force-update': async () => {
+    toast('Atualizando…');
+    try { const regs = await navigator.serviceWorker.getRegistrations(); await Promise.all(regs.map(r => r.unregister())); } catch { /* sem suporte */ }
+    try { const ks = await caches.keys(); await Promise.all(ks.map(k => caches.delete(k))); } catch { /* sem suporte */ }
+    location.reload();
+  },
   'bible-catchup': () => bibleCatchupDialog(),
   'mwb-catchup': () => guard(async () => {
     const t = today(), old = (mwb || []).filter(w => w.end < t && !mwbRead()[w.start]); if (!old.length) return toast('Nenhuma semana anterior pendente');
@@ -1430,7 +1436,17 @@ function recoveryDialog() {
     } });
 }
 (async function init() {
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) {
+    const had = !!navigator.serviceWorker.controller; let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { // nova versão assumiu: recarrega uma vez
+      if (!had || reloaded) return; reloaded = true;
+      if (document.querySelector('dialog[open]')) return; location.reload();
+    });
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+      const chk = () => reg.update().catch(() => {}); chk(); setInterval(chk, 30 * 60 * 1000);
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) chk(); });
+    }).catch(() => {});
+  }
   showLock(); netBadge();
   const hp = new URLSearchParams(location.hash.replace(/^#\/?/, ''));
   if (hp.get('error_description')) { history.replaceState(null, '', location.pathname); setTimeout(() => toast(/expired|invalid/i.test(hp.get('error_description')) ? 'Link expirado ou inválido. Peça outro.' : hp.get('error_description')), 300); }
