@@ -1072,13 +1072,55 @@ function repeatDates(start, kind, until, opt = {}) {
   }
   return out;
 }
+// painel do dia (Agenda): lançar, ajustar e ver tudo num lugar só
+function dayDialog(date) {
+  const dlg = document.createElement('dialog'); dlg.className = 'sheet';
+  const sum = l => l.reduce((a, x) => a + Number(x.minutes), 0);
+  const draw = () => {
+    const cur = S.plan.find(p => p.date === date), done = S.time.filter(t => t.date === date).sort((a, b) => String(a.id).localeCompare(String(b.id)));
+    const p = cur ? Number(cur.minutes) : 0, d = sum(done), visits = S.person.filter(x => x.nextVisit === date);
+    const dt = parseYmd(date).toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
+    const note = n => n ? `<small>${esc(n)}</small>` : '';
+    dlg.innerHTML = `<div class="grab"></div><h3>${esc(dt[0].toUpperCase() + dt.slice(1))}</h3>
+      <div class="dstats"><div><small>Programado</small><b class="p">${p ? fmtDur(p) : '—'}</b></div><div><small>Realizado</small><b class="d">${d ? fmtDur(d) : '—'}</b></div></div>
+      ${p && !d ? `<button class="bigbtn" data-a="quick">Lançar ${fmtDur(p)}</button><button class="linkb" data-a="add">Lançar outro valor</button>`
+        : `<button class="bigbtn" data-a="add">${d ? 'Lançar mais horas' : 'Lançar horas'}</button>`}
+      ${done.length ? `<div class="dsec">Lançado</div>${done.map(x => `<div class="drow"><div class="dv"><b>${fmtDur(x.minutes)}</b>${x.ldc ? ' <span class="tag">LDC</span>' : ''}${note(x.note)}</div>
+        <button class="rnd" data-a="dec" data-id="${x.id}" aria-label="Diminuir 15 minutos">−</button><button class="rnd" data-a="inc" data-id="${x.id}" aria-label="Aumentar 15 minutos">+</button><button class="rnd ghost" data-a="edit" data-id="${x.id}" aria-label="Editar ou apagar">✎</button></div>`).join('')}
+        <div class="hint">− e + ajustam de 15 em 15 min · ✎ edita ou apaga</div>` : ''}
+      <div class="dsec">Programação</div>
+      <div class="drow"><div class="dv">${p ? `<b>${fmtDur(p)}</b>${note(cur.note)}` : '<span class="sub">Nada programado</span>'}</div><button class="linkb inline" data-a="plan">${p ? 'Alterar' : 'Programar'}</button></div>
+      ${visits.length ? `<div class="dsec">Visitas</div><div class="sub">${esc(visits.map(v => v.name).join(', '))}</div>` : ''}
+      <button class="linkb" data-a="close">Fechar</button>`;
+  };
+  const refresh = () => { draw(); render(); };
+  dlg.addEventListener('click', async e => {
+    const r = dlg.getBoundingClientRect();
+    if (e.target === dlg && (e.clientY < r.top || e.clientY > r.bottom || e.clientX < r.left || e.clientX > r.right)) return dlg.close();
+    const b = e.target.closest('[data-a]'); if (!b) return;
+    const a = b.dataset.a, x = S.time.find(t => String(t.id) === b.dataset.id), cur = S.plan.find(q => q.date === date);
+    try {
+      if (a === 'close') dlg.close();
+      else if (a === 'quick') { await save('time', { date, minutes: Number(cur.minutes), ldc: false, note: cur.note || '' }); toast(`${fmtDur(cur.minutes)} lançadas`); refresh(); }
+      else if (a === 'add') { await timeDialog(null, { date, minutes: cur ? Number(cur.minutes) : 60, note: cur?.note || '' }); refresh(); }
+      else if (a === 'edit') { await timeDialog(x); refresh(); }
+      else if (a === 'inc' || a === 'dec') {
+        const m = Number(x.minutes) + (a === 'inc' ? 15 : -15);
+        if (m < 15) return toast('Para apagar, toque em ✎');
+        await save('time', { ...x, minutes: m }); refresh();
+      } else if (a === 'plan') { dlg.close(); await planDialog(date); dayDialog(date); }
+    } catch (err) { toast(err.message); }
+  });
+  dlg.addEventListener('close', () => dlg.remove());
+  draw(); document.body.appendChild(dlg); dlg.showModal();
+}
 async function planDialog(date) {
   const cur = S.plan.find(p => p.date === date), done = S.time.filter(t => t.date === date);
   const ws = S.settings.weekStart === 1 ? 1 : 0, order = [...Array(7).keys()].map(i => (i + ws) % 7);
   const sy = serviceYearOf(monthKey(date)), endYear = `${sy}-08-31`;
   const series = cur && cur.series ? S.plan.filter(p => p.series === cur.series && p.date >= date) : [];
   await dialog({
-    title: 'Definir tempo — ' + fmtDateLong(date), ok: 'Definir',
+    title: 'Programar — ' + fmtDateLong(date), ok: 'Salvar',
     fields: [{ name: 'h', label: 'Horas', type: 'number', min: 0, max: 24, value: cur ? Math.floor(cur.minutes / 60) : 1 },
       { name: 'm', label: 'Minutos', type: 'number', min: 0, max: 59, value: cur ? cur.minutes % 60 : 0 }, { name: 'note', label: 'Notas', value: cur?.note },
       { name: 'rep', label: 'Repetir', type: 'select', value: 'none', options: [['none', 'Não repetir'], ['daily', 'Diariamente'], ['weekly', 'Semanalmente (mesmo dia da semana)'], ['monthly', 'Mensalmente (mesmo dia do mês)'], ['custom', 'Personalizado…']] },
@@ -1098,10 +1140,6 @@ async function planDialog(date) {
       sel.onchange = unit.onchange = sync; sync();
     },
     extra: [
-      { label: cur ? `Lançar ${fmtDur(cur.minutes)}` : 'Lançar horas', run: async () => {
-        const r = await timeDialog(null, { date, minutes: cur ? Number(cur.minutes) : 60, note: cur?.note || '' });
-        return r ? undefined : false; } },
-      ...done.map(x => ({ label: `Editar ${fmtDur(x.minutes)} lançadas`, run: async () => (await timeDialog(x)) ? undefined : false })),
       ...(cur ? [{ label: 'Limpar planejado', run: async () => { await remove('plan', cur.id); render(); } }] : []),
       ...(series.length > 1 ? [{ label: `Limpar repetição (${series.length} dias)`, run: async () => {
         if (!(await confirmDlg('Limpar repetição?', `Apaga o planejado deste dia em diante (${series.length} dias).`, 'Limpar'))) return false;
@@ -1361,7 +1399,7 @@ const actions = {
   },
   'agenda-toggle': async () => { await saveSettings({ agendaFromReport: !agendaFromReport() }); render(); },
   'agenda-prev': () => { agendaOffset--; render(); }, 'agenda-next': () => { agendaOffset++; render(); },
-  'plan-day': el => planDialog(el.dataset.date),
+  'plan-day': el => dayDialog(el.dataset.date),
   'export-ma': () => guard(async () => { await exportMaBackup(); toast('Backup gerado'); }),
   export: () => guard(async () => { download(`meurelatorio-completo-${today()}.json`, JSON.stringify(await exportAll(), null, 2)); }),
   toggle: async el => { const k = el.dataset.k; const patch = k === 'sunday' ? { weekStart: S.settings.weekStart === 1 ? 0 : 1 } : { [k]: k === 'timer' ? S.settings.timer === false : !S.settings[k] }; await saveSettings(patch); render(); },
